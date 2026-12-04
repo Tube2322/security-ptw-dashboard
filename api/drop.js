@@ -1,0 +1,318 @@
+/* SOC Drop — Temporary Cloud Intermediary API backed by private Vercel Blob (Singapore sin1).
+   Files live ONLY until the receiver clicks "จบงาน (ลบไฟล์ออก)" (or auto-expire after 24 hours).
+   Zero database tables, zero Supabase egress for file bytes, max 1 GB per file.
+
+   POST /api/drop
+     { action: 'list',         room }
+     { action: 'upload-token', room, filename, size, contentType, uploader, note }
+     { action: 'download-url', room, pathname }
+     { action: 'finish',       room, pathname }
+     { action: 'finish-all',   room }
+
+   Access control:
+     - room === 'TEAM' requires a valid Supabase user JWT in Authorization: Bearer <token>
+     - 4..16 char room code (e.g. 6-digit PIN) scopes access strictly to drop/room-<CODE>/ */
+
+const blob = require('@vercel/blob');
+const blobClient = require('@vercel/blob/client');
+
+const SUPABASE_URL = 'https://mxlrxivnwtxtiloifksr.supabase.co';
+const PUBLISHABLE = 'sb_publishable_9_W9xONvn3Gw89F4V_QPZw_mOmoGIF2';
+
+const MAX_FILE_BYTES = 1024 * 1024 * 1024; /* 1 GB hard cap per file */
+const EXPIRE_MS = 24 * 60 * 60 * 1000;     /* 24-hour safety auto-cleanup */
+const BLOB_API_URL = 'https://vercel.com/api/blob';
+const BLOB_API_VERSION = '13';
+
+function sanitizeRoom(raw) {
+  return String(raw == null ? '' : raw)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 16);
+}
+
+function roomPrefix(room) {
+  const code = sanitizeRoom(room);
+  if (!code) return null;
+  if (code === 'TEAM') return 'drop/team/';
+  if (code.length < 4) return null;
+  return 'drop/room-' + code + '/';
+}
+
+function safeFilename(raw) {
+  const cleaned = String(raw || 'file')
+    .replace(/[\\/\x00-\x1f:*?"<>|]/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .trim()
+    .slice(0, 140);
+  return cleaned || 'file';
+}
+
+function encodeMeta(uploader, note) {
+  const obj = {};
+  const by = String(uploader || '').trim().slice(0, 40);
+  const nt = String(note || '').trim().slice(0, 100);
+  if (by) obj.by = by;
+  if (nt) obj.n = nt;
+  const raw = JSON.stringify(obj);
+  return Buffer.from(raw, 'utf8').toString('base64url');
+}
+
+function decodeMeta(b64) {
+  if (!b64) return { uploader: '', note: '' };
+  try {
+    const obj = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    return {
+      uploader: typeof obj.by === 'string' ? obj.by : '',
+      note: typeof obj.n === 'string' ? obj.n : ''
+    };
+  } catch (_) {
+    return { uploader: '', note: '' };
+  }
+}
+
+function buildPathname(prefix, filename, uploader, note, nowMs, randId) {
+  const ts = nowMs || Date.now();
+  const id = randId || Math.random().toString(36).slice(2, 8);
+  const meta = encodeMeta(uploader, note);
+  return prefix + ts + '_' + id + '__' + meta + '/' + safeFilename(filename);
+}
+
+function parsePathname(pathname) {
+  const parts = String(pathname || '').split('/');
+  /* expected: ['drop', 'team'|'room-XXXXXX', '<ts>_<id>__<meta>', '<filename>'] */
+  if (parts.length < 4 || parts[0] !== 'drop') return null;
+  const folder = parts[2] || '';
+  const name = parts.slice(3).join('/');
+  const sep = folder.indexOf('__');
+  const head = sep >= 0 ? folder.slice(0, sep) : folder;
+  const metaB64 = sep >= 0 ? folder.slice(sep + 2) : '';
+  const us = head.indexOf('_');
+  const ts = us >= 0 ? Number(head.slice(0, us)) : 0;
+  const id = us >= 0 ? head.slice(us + 1) : head;
+  const meta = decodeMeta(metaB64);
+  return {
+    id: id || folder,
+    createdAt: Number.isFinite(ts) && ts > 0 ? ts : 0,
+    name: name || 'file',
+    uploader: meta.uploader,
+    note: meta.note
+  };
+}
+
+function parseStoreId(token) {
+  const parts = String(token || '').split('_');
+  return parts[3] || '';
+}
+
+async function verifySupabaseUser(authHeader) {
+  const m = /^Bearer\s+(.+)$/i.exec(String(authHeader || '').trim());
+  if (!m) return null;
+  try {
+    const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+      headers: {
+        apikey: PUBLISHABLE,
+        Authorization: 'Bearer ' + m[1]
+      },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) return null;
+    const user = await res.json().catch(() => null);
+    return user && user.id ? user : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function listAllUnder(prefix, token, deps) {
+  const listFn = (deps && deps.list) || blob.list;
+  const out = [];
+  let cursor;
+  do {
+    const page = await listFn({ prefix, limit: 100, cursor, token });
+    if (Array.isArray(page.blobs)) out.push(...page.blobs);
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor && out.length < 300);
+  return out;
+}
+
+async function handleAction(body, headers, env, deps) {
+  const e = env || process.env;
+  const token = e.BLOB_READ_WRITE_TOKEN;
+  if (!token) {
+    return { status: 503, body: { error: 'ยังไม่ได้เชื่อมต่อพื้นที่ฝากไฟล์ (Vercel Blob)' } };
+  }
+
+  const action = String((body && body.action) || '');
+  const room = sanitizeRoom(body && body.room);
+  const prefix = roomPrefix(room);
+  if (!prefix) {
+    return { status: 400, body: { error: 'รหัสห้องไม่ถูกต้อง (ต้องมีอย่างน้อย 4 ตัวอักษร)' } };
+  }
+
+  if (room === 'TEAM') {
+    const verifyFn = (deps && deps.verifyUser) || verifySupabaseUser;
+    const user = await verifyFn(headers && (headers.authorization || headers.Authorization));
+    if (!user) {
+      return { status: 401, body: { error: 'ห้องทีมต้องเข้าสู่ระบบ Admin Console ก่อนใช้งาน' } };
+    }
+  }
+
+  const delFn = (deps && deps.del) || blob.del;
+  const genTokenFn = (deps && deps.generateClientToken) || blobClient.generateClientTokenFromReadWriteToken;
+  const issueSignedFn = (deps && deps.issueSignedToken) || blob.issueSignedToken;
+  const presignFn = (deps && deps.presignUrl) || blob.presignUrl;
+  const getDlUrlFn = (deps && deps.getDownloadUrl) || blob.getDownloadUrl;
+
+  if (action === 'list') {
+    const all = await listAllUnder(prefix, token, deps);
+    const now = Date.now();
+    const expiredUrls = [];
+    const files = [];
+
+    for (const b of all) {
+      const uploadedMs = b.uploadedAt ? new Date(b.uploadedAt).getTime() : 0;
+      const parsed = parsePathname(b.pathname);
+      const createdMs = (parsed && parsed.createdAt) || uploadedMs || now;
+      if (now - createdMs > EXPIRE_MS) {
+        expiredUrls.push(b.url);
+        continue;
+      }
+      files.push({
+        id: (parsed && parsed.id) || b.pathname,
+        pathname: b.pathname,
+        name: (parsed && parsed.name) || b.pathname.split('/').pop() || 'file',
+        size: Number(b.size) || 0,
+        uploadedAt: uploadedMs || createdMs,
+        expiresAt: createdMs + EXPIRE_MS,
+        uploader: (parsed && parsed.uploader) || '',
+        note: (parsed && parsed.note) || ''
+      });
+    }
+
+    if (expiredUrls.length) {
+      await delFn(expiredUrls, { token }).catch(() => {});
+    }
+
+    files.sort((a, b) => b.uploadedAt - a.uploadedAt);
+    const totalBytes = files.reduce((s, f) => s + f.size, 0);
+    return {
+      status: 200,
+      body: { ok: true, room, files, totalBytes, maxBytes: MAX_FILE_BYTES }
+    };
+  }
+
+  if (action === 'upload-token') {
+    const size = Number(body && body.size) || 0;
+    if (size <= 0) {
+      return { status: 400, body: { error: 'ไม่รองรับไฟล์ว่าง (0 ไบต์)' } };
+    }
+    if (size > MAX_FILE_BYTES) {
+      return { status: 413, body: { error: 'ขนาดไฟล์เกินกำหนด (สูงสุด 1 GB ต่อไฟล์)' } };
+    }
+
+    const pathname = buildPathname(prefix, body.filename, body.uploader, body.note);
+    const clientToken = await genTokenFn({
+      token,
+      pathname,
+      maximumSizeInBytes: MAX_FILE_BYTES,
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      ttlDays: 1,
+      validUntil: Date.now() + 60 * 60 * 1000 /* 1 hour to finish large uploads */
+    });
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        clientToken,
+        pathname,
+        storeId: parseStoreId(token),
+        apiUrl: BLOB_API_URL,
+        apiVersion: BLOB_API_VERSION,
+        access: 'private'
+      }
+    };
+  }
+
+  if (action === 'download-url') {
+    const pathname = String((body && body.pathname) || '');
+    if (!pathname.startsWith(prefix) || pathname.includes('..')) {
+      return { status: 403, body: { error: 'ไม่มีสิทธิ์เข้าถึงไฟล์นอกห้องนี้' } };
+    }
+
+    const validUntil = Date.now() + 15 * 60 * 1000; /* 15-minute signed download URL */
+    const signed = await issueSignedFn({
+      token,
+      pathname,
+      operations: ['get'],
+      validUntil
+    });
+    const { presignedUrl } = await presignFn(signed, {
+      operation: 'get',
+      pathname,
+      access: 'private',
+      validUntil,
+      useCache: false
+    });
+    const downloadUrl = getDlUrlFn(presignedUrl);
+    return { status: 200, body: { ok: true, downloadUrl, validUntil } };
+  }
+
+  if (action === 'finish') {
+    const pathname = String((body && body.pathname) || '');
+    if (!pathname.startsWith(prefix) || pathname.includes('..')) {
+      return { status: 403, body: { error: 'ไม่มีสิทธิ์ลบไฟล์นอกห้องนี้' } };
+    }
+    const found = await listAllUnder(pathname, token, deps);
+    const matches = found.filter((b) => b.pathname === pathname).map((b) => b.url);
+    if (matches.length) {
+      await delFn(matches, { token });
+    }
+    return { status: 200, body: { ok: true, deleted: matches.length } };
+  }
+
+  if (action === 'finish-all') {
+    const all = await listAllUnder(prefix, token, deps);
+    const urls = all.map((b) => b.url);
+    if (urls.length) {
+      await delFn(urls, { token });
+    }
+    return { status: 200, body: { ok: true, deleted: urls.length } };
+  }
+
+  return { status: 400, body: { error: 'ไม่รู้จักคำสั่ง: ' + action } };
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  try {
+    let body = req.body;
+    if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch (_) { body = {}; }
+    }
+    const out = await handleAction(body || {}, req.headers || {}, process.env);
+    res.status(out.status).json(out.body);
+  } catch (err) {
+    res.status(500).json({ error: err && err.message ? err.message : 'เกิดข้อผิดพลาดฝั่งเซิร์ฟเวอร์' });
+  }
+};
+
+module.exports.MAX_FILE_BYTES = MAX_FILE_BYTES;
+module.exports.EXPIRE_MS = EXPIRE_MS;
+module.exports.sanitizeRoom = sanitizeRoom;
+module.exports.roomPrefix = roomPrefix;
+module.exports.safeFilename = safeFilename;
+module.exports.buildPathname = buildPathname;
+module.exports.parsePathname = parsePathname;
+module.exports.handleAction = handleAction;

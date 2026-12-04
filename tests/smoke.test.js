@@ -14,10 +14,22 @@ const ADMIN = '/SOC%20Admin%20Console%20v2.dc.html';
 const ENTRY = '/User%20Entry%20Portal%20v2.dc.html';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
-let server, base, browser;
+let server, base, browser, mockDownloads = new Map();
 
 test.before(async () => {
   server = http.createServer((req, res) => {
+    if (req.url.startsWith('/__mock_dl?')) {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const key = u.searchParams.get('pathname');
+      const item = mockDownloads.get(key);
+      if (!item) { res.writeHead(404); res.end('not found'); return; }
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': 'attachment; filename="' + item.name + '"'
+      });
+      res.end(item.buf);
+      return;
+    }
     const file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
@@ -121,8 +133,60 @@ test('an anonymous visitor cannot read stored records', async () => {
   }
 });
 
-test('SOC Drop: two browsers discover each other and transfer a file and message live', async () => {
-  const room = 'TEST' + Math.random().toString(36).slice(2, 8).toUpperCase();
+test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file across two browsers', async () => {
+  const dropApi = require('../api/drop.js');
+  const room = String(Math.floor(100000 + Math.random() * 899999));
+  const memBlobs = new Map(); /* pathname -> { pathname, size, uploadedAt, buf } */
+
+  async function mockDropRoutes(page) {
+    await page.route('**/api/drop', async (route) => {
+      const body = route.request().postDataJSON() || {};
+      const prefix = dropApi.roomPrefix(body.room);
+      if (body.action === 'list') {
+        const files = [];
+        for (const item of memBlobs.values()) {
+          if (!item.pathname.startsWith(prefix)) continue;
+          const p = dropApi.parsePathname(item.pathname);
+          files.push({
+            id: p.id, pathname: item.pathname, name: p.name, size: item.size,
+            uploadedAt: item.uploadedAt, expiresAt: item.uploadedAt + dropApi.EXPIRE_MS,
+            uploader: p.uploader, note: p.note
+          });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, room: body.room, files, totalBytes: files.reduce((s, f) => s + f.size, 0) }) });
+      }
+      if (body.action === 'upload-token') {
+        const pathname = dropApi.buildPathname(prefix, body.filename, body.uploader, body.note);
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, clientToken: 'mock_tok', pathname, storeId: 'storeMock', apiUrl: base + '/__mock_blob', apiVersion: '13', access: 'private' })
+        });
+      }
+      if (body.action === 'download-url') {
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, downloadUrl: base + '/__mock_dl?pathname=' + encodeURIComponent(body.pathname) })
+        });
+      }
+      if (body.action === 'finish') {
+        memBlobs.delete(body.pathname);
+        mockDownloads.delete(body.pathname);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, deleted: 1 }) });
+      }
+      return route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"bad action"}' });
+    });
+
+    await page.route('**/__mock_blob/**', async (route) => {
+      const url = new URL(route.request().url());
+      const pathname = url.searchParams.get('pathname');
+      const buf = route.request().postDataBuffer() || Buffer.alloc(0);
+      const parsed = dropApi.parsePathname(pathname);
+      memBlobs.set(pathname, { pathname, size: buf.length, uploadedAt: Date.now(), buf });
+      mockDownloads.set(pathname, { name: parsed.name, buf });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'mock://' + pathname, pathname }) });
+    });
+  }
+
   const ctxA = await browser.newContext();
   const ctxB = await browser.newContext();
   const pageA = await ctxA.newPage();
@@ -132,46 +196,43 @@ test('SOC Drop: two browsers discover each other and transfer a file and message
   pageB.on('pageerror', e => errors.push('B: ' + e.message));
 
   try {
+    await Promise.all([mockDropRoutes(pageA), mockDropRoutes(pageB)]);
     await Promise.all([
       pageA.goto(base + '/drop.html?room=' + room, { waitUntil: 'load' }),
       pageB.goto(base + '/drop.html?room=' + room, { waitUntil: 'load' })
     ]);
 
-    /* Both pages connect via Supabase Realtime Presence and see each other */
-    await pageA.waitForSelector('[data-sd="peer"]', { timeout: 20000 });
-    await pageB.waitForSelector('[data-sd="peer"]', { timeout: 20000 });
+    /* Wait until both tabs join the Realtime room */
+    await pageA.waitForFunction(() => document.body.textContent.includes('เปิดห้องนี้ 2 เครื่อง'), null, { timeout: 20000 });
 
-    /* Page A drops a file onto Page B's peer card using the file input */
-    const fileChooserPromise = pageA.waitForEvent('filechooser');
-    await pageA.click('[data-sd="pick-file"]');
-    const chooser = await fileChooserPromise;
+    /* Page A attaches a note and uploads a file */
+    await pageA.fill('[data-sd="note-input"]', 'คลิปกล้องชั้น 3');
+    const chooserP = pageA.waitForEvent('filechooser');
+    await pageA.click('[data-sd="pick-files"]');
+    const chooser = await chooserP;
     await chooser.setFiles({
-      name: 'hello-soc.txt',
+      name: 'cctv-handover.txt',
       mimeType: 'text/plain',
-      buffer: Buffer.from('SOC Drop P2P test payload 12345')
+      buffer: Buffer.from('SOC Drop Vercel Blob handover payload 98765')
     });
 
-    /* Page B sees the incoming file offer, accepts it, and browser receives the direct download */
-    await pageB.waitForSelector('[data-sd="accept"]', { timeout: 15000 });
-    const downloadPromise = pageB.waitForEvent('download', { timeout: 20000 });
-    await pageB.click('[data-sd="accept"]');
-    const download = await downloadPromise;
-    assert.strictEqual(download.suggestedFilename(), 'hello-soc.txt');
-    const dlPath = await download.path();
-    assert.strictEqual(fs.readFileSync(dlPath, 'utf8'), 'SOC Drop P2P test payload 12345');
+    /* Page B automatically receives the new file card via Supabase Realtime without refreshing */
+    await pageB.waitForSelector('[data-sd-file]', { timeout: 15000 });
+    assert.match(await pageB.textContent('[data-sd-file]'), /cctv-handover\.txt/);
+    assert.match(await pageB.textContent('[data-sd-file]'), /คลิปกล้องชั้น 3/);
 
-    /* Both sides report completion and zero file links are retained in the DOM */
-    await pageA.waitForSelector('[data-sd-state="done"]', { timeout: 15000 });
-    await pageB.waitForSelector('[data-sd-state="done"]', { timeout: 15000 });
-    const retainedLinks = await pageB.locator('a[download]').count();
-    assert.strictEqual(retainedLinks, 0, 'no file download blobs should be retained in the page');
+    /* Page B downloads the file and verifies exact content */
+    const dlP = pageB.waitForEvent('download', { timeout: 15000 });
+    await pageB.click('[data-sd="download"]');
+    const dl = await dlP;
+    assert.strictEqual(dl.suggestedFilename(), 'cctv-handover.txt');
+    assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), 'SOC Drop Vercel Blob handover payload 98765');
 
-    /* Page A sends a quick text message to Page B */
-    await pageA.click('[data-sd="open-text"]');
-    await pageA.fill('[data-sd="text-input"]', 'ทดสอบส่งข้อความข้ามเครื่อง');
-    await pageA.click('[data-sd="send-text"]');
-    await pageB.waitForFunction(() => document.body.textContent.includes('ทดสอบส่งข้อความข้ามเครื่อง'), null, { timeout: 15000 });
-
+    /* Page B clicks "จบงาน (ดีดไฟล์ออก)" -> file is permanently deleted from store and vanishes on both pages */
+    await pageB.click('[data-sd="finish"]');
+    await pageB.waitForFunction(() => !document.querySelector('[data-sd-file]'), null, { timeout: 15000 });
+    await pageA.waitForFunction(() => !document.querySelector('[data-sd-file]'), null, { timeout: 15000 });
+    assert.strictEqual(memBlobs.size, 0, 'file must be permanently deleted after finishing job');
     assert.deepStrictEqual(errors, []);
   } finally {
     await ctxA.close();
