@@ -109,10 +109,11 @@ test('api/drop enforces TEAM auth, 1 GB cap, room isolation, 24h expiry sweep, a
   const crossDel = await api.handleAction({ action: 'finish', room: '999999', pathname: livePath }, {}, env, deps);
   assert.strictEqual(crossDel.status, 403);
 
-  /* 6. Authorized room gets private signed download URL */
+  /* 6. Authorized room gets same-origin signed streaming download URL (plus direct backup) */
   const dl = await api.handleAction({ action: 'download-url', room: '482915', pathname: livePath }, {}, env, deps);
   assert.strictEqual(dl.status, 200);
-  assert.match(dl.body.downloadUrl, /download=1/);
+  assert.match(dl.body.downloadUrl, /^\/api\/drop-download\?t=/);
+  assert.match(dl.body.directUrl, /download=1/);
 
   /* 7. Clicking "จบงาน" immediately deletes blob from storage */
   const fin = await api.handleAction({ action: 'finish', room: '482915', pathname: livePath }, {}, env, deps);
