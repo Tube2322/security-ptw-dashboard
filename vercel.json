@@ -3,11 +3,13 @@
   "cleanUrls": false,
   "functions": {
     "api/forward-msforms.js": { "maxDuration": 60 },
-    "api/repair-ticket.js": { "maxDuration": 60 }
+    "api/repair-ticket.js": { "maxDuration": 60 },
+    "api/turn-credentials.js": { "maxDuration": 15 }
   },
   "rewrites": [
     { "source": "/admin", "destination": "/SOC%20Admin%20Console%20v2.dc.html" },
-    { "source": "/entry", "destination": "/User%20Entry%20Portal%20v2.dc.html" }
+    { "source": "/entry", "destination": "/User%20Entry%20Portal%20v2.dc.html" },
+    { "source": "/drop", "destination": "/drop.html" }
   ],
   "headers": [
     {

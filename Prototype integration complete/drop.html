@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOC Drop — ส่งไฟล์ข้ามเครื่อง</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>(function(){try{
+  var m = localStorage.getItem('soc.theme.last') || localStorage.getItem('soc.theme');
+  if (m) {
+    var r = m === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : m;
+    document.documentElement.setAttribute('data-soc-theme', r);
+  } else if (window.matchMedia('(prefers-color-scheme: light)').matches) {
+    document.documentElement.setAttribute('data-soc-theme', 'light');
+  }
+}catch(e){}})();</script>
+<style>
+  :root {
+    --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
+    --line: rgba(255,255,255,0.08); --line-2: rgba(255,255,255,0.15);
+    --text: #e9edf4; --muted: #8b95a6; --dim: #6b7585;
+    --accent: #46c8d8; --accent-soft: rgba(70,200,216,0.14); --accent-line: rgba(70,200,216,0.42);
+    --ok: #3fbf8f; --warn: #d9b45c; --danger: #e8735f;
+  }
+  html[data-soc-theme="light"] {
+    --bg: #f5f6f8; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #f2f4f7;
+    --line: rgba(15,23,42,0.09); --line-2: rgba(15,23,42,0.16);
+    --text: #111827; --muted: #5b6472; --dim: #8b93a1;
+    --accent: #0f8a99; --accent-soft: rgba(15,138,153,0.09); --accent-line: rgba(15,138,153,0.35);
+    --ok: #2b9270; --warn: #a8802a; --danger: #c04b38;
+  }
+  html[data-soc-theme="green"] {
+    --bg: #f4f8f5; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #eef5f0;
+    --line: rgba(15,70,40,0.09); --line-2: rgba(15,70,40,0.17);
+    --text: #12271b; --muted: #5c7568; --dim: #7e9689;
+    --accent: #169b46; --accent-soft: rgba(22,155,70,0.12); --accent-line: rgba(22,155,70,0.45);
+    --ok: #169b46; --warn: #a8802a; --danger: #d1483a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: 'IBM Plex Sans Thai', system-ui, sans-serif; }
+  body { min-height: 100vh; padding: 20px 14px 36px; display: flex; justify-content: center; }
+  main { width: 100%; max-width: 820px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center;
+    background: linear-gradient(150deg, var(--accent) 0%, #3d7ad6 100%);
+    font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 11px; color: #06121a;
+  }
+  .back { font-size: 12.5px; color: var(--muted); text-decoration: none; padding: 7px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); }
+  .back:hover { color: var(--text); background: var(--panel-2); }
+  .panel { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; }
+  footer { font-size: 12px; color: var(--dim); text-align: center; }
+</style>
+<script src="./vendor/supabase.min.js"></script>
+<script src="./soc-config.js"></script>
+<script src="./vendor/qrcode.min.js"></script>
+<script src="./soc-drop.js?v=20261204c"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <div class="mark">SOC</div>
+      <div>
+        <div style="font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--dim);">Security Data · File Drop</div>
+        <div style="font-size:16px;font-weight:600;">ห้องรับ-ส่งไฟล์ข้ามเครื่อง</div>
+      </div>
+    </div>
+    <a class="back" href="./index.html">← หน้าหลัก</a>
+  </header>
+
+  <section class="panel">
+    <div id="drop-root"></div>
+  </section>
+
+  <footer>เป็นตัวกลางส่งไฟล์ตรงระหว่างเครื่อง (สูงสุด 1 GB ต่อครั้ง) · ไม่เก็บไฟล์และไม่เก็บประวัติไว้บนเว็บหรือฐานข้อมูล</footer>
+</main>
+
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var rawRoom = params.get('room') || '';
+  var room = window.SOCDrop ? window.SOCDrop.sanitizeRoom(rawRoom) : '';
+  if (room === 'TEAM') room = '';
+  if (window.SOCDrop) {
+    window.SOCDrop.mount(document.getElementById('drop-root'), {
+      allowTeam: false,
+      room: room
+    });
+  }
+})();
+</script>
+</body>
+</html>
