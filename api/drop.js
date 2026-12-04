@@ -13,6 +13,7 @@
      - room === 'TEAM' requires a valid Supabase user JWT in Authorization: Bearer <token>
      - 4..16 char room code (e.g. 6-digit PIN) scopes access strictly to drop/room-<CODE>/ */
 
+const crypto = require('node:crypto');
 const blob = require('@vercel/blob');
 const blobClient = require('@vercel/blob/client');
 
@@ -104,6 +105,16 @@ function parsePathname(pathname) {
 function parseStoreId(token) {
   const parts = String(token || '').split('_');
   return parts[3] || '';
+}
+
+function signDownloadTicket(pathname, filename, secret, validUntil) {
+  const payloadB64 = Buffer.from(JSON.stringify({
+    p: pathname,
+    n: filename || 'file',
+    exp: validUntil
+  }), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  return payloadB64 + '.' + sig;
 }
 
 async function verifySupabaseUser(authHeader) {
@@ -243,22 +254,32 @@ async function handleAction(body, headers, env, deps) {
       return { status: 403, body: { error: 'ไม่มีสิทธิ์เข้าถึงไฟล์นอกห้องนี้' } };
     }
 
+    const parsed = parsePathname(pathname);
+    const filename = (parsed && parsed.name) || pathname.split('/').pop() || 'file';
     const validUntil = Date.now() + 15 * 60 * 1000; /* 15-minute signed download URL */
-    const signed = await issueSignedFn({
-      token,
-      pathname,
-      operations: ['get'],
-      validUntil
-    });
-    const { presignedUrl } = await presignFn(signed, {
-      operation: 'get',
-      pathname,
-      access: 'private',
-      validUntil,
-      useCache: false
-    });
-    const downloadUrl = getDlUrlFn(presignedUrl);
-    return { status: 200, body: { ok: true, downloadUrl, validUntil } };
+    const ticket = signDownloadTicket(pathname, filename, token, validUntil);
+    const proxyUrl = '/api/drop-download?t=' + encodeURIComponent(ticket);
+
+    let directUrl = '';
+    try {
+      const signed = await issueSignedFn({
+        token,
+        pathname,
+        operations: ['get'],
+        validUntil
+      });
+      const { presignedUrl } = await presignFn(signed, {
+        operation: 'get',
+        pathname,
+        access: 'private',
+        validUntil,
+        useCache: false
+      });
+      directUrl = getDlUrlFn(presignedUrl);
+    } catch (_) {
+      /* proxyUrl alone is sufficient */
+    }
+    return { status: 200, body: { ok: true, downloadUrl: proxyUrl, directUrl, validUntil } };
   }
 
   if (action === 'finish') {
@@ -315,4 +336,5 @@ module.exports.roomPrefix = roomPrefix;
 module.exports.safeFilename = safeFilename;
 module.exports.buildPathname = buildPathname;
 module.exports.parsePathname = parsePathname;
+module.exports.signDownloadTicket = signDownloadTicket;
 module.exports.handleAction = handleAction;

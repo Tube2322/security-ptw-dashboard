@@ -334,7 +334,7 @@
     var apiError = '';
     var uploads = []; // [{ id, name, size, loaded, percent, speedBps, etaText, state, note, abortRef }]
     var busyPaths = {}; // pathname -> 'downloading' | 'finishing'
-    var downloadedLocal = {}; // pathname -> true
+    var downloadedLocal = {}; // pathname -> downloadUrl (same-origin link for manual retry too)
     var confirmFinishPath = null;
     var messages = []; // ephemeral quick notes via broadcast
     var onState = typeof opts.onState === 'function' ? opts.onState : function () {};
@@ -548,7 +548,7 @@
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { try { document.body.removeChild(a); } catch (e) {} }, 200);
-        downloadedLocal[fileObj.pathname] = true;
+        downloadedLocal[fileObj.pathname] = data.downloadUrl;
         confirmFinishPath = null;
         return { ok: true };
       } catch (err) {
@@ -1089,7 +1089,10 @@
             }
 
             if (wasDl) {
-              html += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ กดดาวน์โหลดลงเครื่องนี้แล้ว — เมื่อโหลดเสร็จกด "จบงาน" เพื่อดีดไฟล์ออกจากเว็บได้ทันที</div>';
+              var dlHref = typeof st.downloadedLocal[f.pathname] === 'string' ? st.downloadedLocal[f.pathname] : '';
+              html += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ เริ่มดาวน์โหลดผ่านเว็บนี้แล้ว — เมื่อโหลดเสร็จกด "จบงาน" เพื่อดีดไฟล์ออก'
+                + (dlHref ? (' · <a href="' + escapeHtml(dlHref) + '" download="' + escapeHtml(f.name) + '" style="color:var(--accent);text-decoration:underline;">คลิกที่นี่หากไม่เริ่มโหลดอัตโนมัติ</a>') : '')
+                + '</div>';
             }
 
             if (isConfirming) {
