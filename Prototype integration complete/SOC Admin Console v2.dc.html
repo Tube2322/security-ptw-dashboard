@@ -32,6 +32,7 @@
 <script src="./soc-charts.js?v=20261121a"></script>
 <script src="./soc-cctv.js?v=20261128a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
+<script src="./soc-drop.js?v=20261204c"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2466,6 +2467,9 @@
         <!-- ===== SETTINGS ===== -->
         <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
           <div style="display: flex; flex-direction: column; gap: 15px; min-width: 0;">
+          <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; min-width: 0;">
+            <div ref="{{ dropBoxRef }}"></div>
+          </section>
           <sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ false }}"><section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; min-width: 0;">
             <h2 style="margin: 0 0 4px; font-size: 16px; font-weight: 600;">บันทึกการส่งที่ล้มเหลว</h2>
             <p style="margin: 0 0 12px; font-size: 12px; color: var(--muted);">ทุกครั้งที่กดส่งจากหน้ากรอกแล้วบันทึกไม่สำเร็จ · รายการเหล่านี้ระบบเก็บไว้ในเครื่องผู้กรอกและส่งซ้ำให้เอง ถ้าข้อมูลวันนั้นเข้าระบบแล้ว ไม่ต้องทำอะไร</p>
@@ -3321,6 +3325,7 @@ class Component extends DCLogic {
     (this._reportToastTimers || []).forEach((t) => clearTimeout(t));
     if (this._loadT) clearTimeout(this._loadT);
     if (this._comboBlurT) clearTimeout(this._comboBlurT);
+    if (this._dropWidget) { this._dropWidget.destroy(); this._dropWidget = null; this._dropEl = null; }
   }
   core() { return window.SOCCore; }
 
@@ -7423,6 +7428,27 @@ class Component extends DCLogic {
     el.dataset.qrUrl = url;
     this.drawQr(el, url, 156); /* 196px box − 20px padding on each side */
   };
+  /* stable ref: stays mounted across re-renders while on Settings and cleanly drops its Realtime
+     channel the moment the user navigates away from Settings */
+  dropBoxRef = (el) => {
+    if (!el) {
+      if (this._dropWidget) { this._dropWidget.destroy(); this._dropWidget = null; this._dropEl = null; }
+      return;
+    }
+    if (el === this._dropEl && this._dropWidget) return;
+    if (this._dropWidget) { this._dropWidget.destroy(); this._dropWidget = null; }
+    if (!window.SOCDrop) return;
+    this._dropEl = el;
+    const core = this.core();
+    const user = core && core.auth ? core.auth.user() : null;
+    this._dropWidget = window.SOCDrop.mount(el, {
+      allowTeam: true,
+      room: 'TEAM',
+      email: user ? user.email : '',
+      role: core && core.auth && core.auth.isAdmin() ? 'admin' : 'viewer',
+      onFlash: (msg) => this.flash(msg)
+    });
+  };
   downloadQr = async () => {
     const draft = this.portalDraft();
     if (!window.QRCode) { this.flash('ไลบรารี QR ยังโหลดไม่เสร็จ กรุณาลองใหม่อีกครั้ง', 'var(--danger)'); return; }
@@ -8856,6 +8882,7 @@ class Component extends DCLogic {
          its identity changes, so passing the stable method meant a regenerated QR never redrew
          and the panel kept showing a code the portal had already invalidated */
       qrBoxRef: (el) => this.qrBoxRef(el),
+      dropBoxRef: this.dropBoxRef,
       copyLink: this.copyLink,
       downloadQr: this.downloadQr,
       requestRegenQr: this.requestRegenQr,

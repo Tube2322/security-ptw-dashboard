@@ -120,3 +120,61 @@ test('an anonymous visitor cannot read stored records', async () => {
     assert.ok(!Array.isArray(body) || body.length === 0, table + ' must not be readable without login');
   }
 });
+
+test('SOC Drop: two browsers discover each other and transfer a file and message live', async () => {
+  const room = 'TEST' + Math.random().toString(36).slice(2, 8).toUpperCase();
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const pageB = await ctxB.newPage();
+  const errors = [];
+  pageA.on('pageerror', e => errors.push('A: ' + e.message));
+  pageB.on('pageerror', e => errors.push('B: ' + e.message));
+
+  try {
+    await Promise.all([
+      pageA.goto(base + '/drop.html?room=' + room, { waitUntil: 'load' }),
+      pageB.goto(base + '/drop.html?room=' + room, { waitUntil: 'load' })
+    ]);
+
+    /* Both pages connect via Supabase Realtime Presence and see each other */
+    await pageA.waitForSelector('[data-sd="peer"]', { timeout: 20000 });
+    await pageB.waitForSelector('[data-sd="peer"]', { timeout: 20000 });
+
+    /* Page A drops a file onto Page B's peer card using the file input */
+    const fileChooserPromise = pageA.waitForEvent('filechooser');
+    await pageA.click('[data-sd="pick-file"]');
+    const chooser = await fileChooserPromise;
+    await chooser.setFiles({
+      name: 'hello-soc.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('SOC Drop P2P test payload 12345')
+    });
+
+    /* Page B sees the incoming file offer, accepts it, and browser receives the direct download */
+    await pageB.waitForSelector('[data-sd="accept"]', { timeout: 15000 });
+    const downloadPromise = pageB.waitForEvent('download', { timeout: 20000 });
+    await pageB.click('[data-sd="accept"]');
+    const download = await downloadPromise;
+    assert.strictEqual(download.suggestedFilename(), 'hello-soc.txt');
+    const dlPath = await download.path();
+    assert.strictEqual(fs.readFileSync(dlPath, 'utf8'), 'SOC Drop P2P test payload 12345');
+
+    /* Both sides report completion and zero file links are retained in the DOM */
+    await pageA.waitForSelector('[data-sd-state="done"]', { timeout: 15000 });
+    await pageB.waitForSelector('[data-sd-state="done"]', { timeout: 15000 });
+    const retainedLinks = await pageB.locator('a[download]').count();
+    assert.strictEqual(retainedLinks, 0, 'no file download blobs should be retained in the page');
+
+    /* Page A sends a quick text message to Page B */
+    await pageA.click('[data-sd="open-text"]');
+    await pageA.fill('[data-sd="text-input"]', 'ทดสอบส่งข้อความข้ามเครื่อง');
+    await pageA.click('[data-sd="send-text"]');
+    await pageB.waitForFunction(() => document.body.textContent.includes('ทดสอบส่งข้อความข้ามเครื่อง'), null, { timeout: 15000 });
+
+    assert.deepStrictEqual(errors, []);
+  } finally {
+    await ctxA.close();
+    await ctxB.close();
+  }
+});
