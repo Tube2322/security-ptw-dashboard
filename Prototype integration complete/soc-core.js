@@ -1059,15 +1059,24 @@
       return sb.rpc('cctv_check_submit', { p_date: date, p_nvr: nvr, p_checker: checker, p_items: items })
         .then(function (res) { return res.error ? res.error.message : ''; });
     },
-    /* admin view: every check, newest first */
-    /* optional from/to (YYYY-MM-DD) bound the dates so any past month can be read in full,
-       not just the newest 400 checks */
+    /* admin view: every check, newest first — pages with .range() past PostgREST's 1000-row cap
+       so older months never silently disappear when looking back or exporting history */
     cctvChecks: function (from, to) {
-      var q = sb.from('cctv_checks').select('id,check_date,nvr,checker,items,source,submitted_at');
-      if (from) q = q.gte('check_date', from);
-      if (to) q = q.lte('check_date', to);
-      return q.order('check_date', { ascending: false }).order('submitted_at', { ascending: false }).limit(from ? 5000 : 400)
-        .then(function (res) { return { error: res.error ? res.error.message : '', rows: res.data || [] }; });
+      var rows = [];
+      function next(offset) {
+        var q = sb.from('cctv_checks').select('id,check_date,nvr,checker,items,source,submitted_at');
+        if (from) q = q.gte('check_date', from);
+        if (to) q = q.lte('check_date', to);
+        return q.order('check_date', { ascending: false }).order('submitted_at', { ascending: false }).order('id', { ascending: false })
+          .range(offset, offset + PAGE - 1)
+          .then(function (res) {
+            if (res.error) return { error: res.error.message, rows: rows };
+            var data = res.data || [];
+            rows = rows.concat(data);
+            return data.length < PAGE ? { error: '', rows: rows } : next(offset + PAGE);
+          });
+      }
+      return next(0);
     },
     /* admin: file the NVR's own recording log (rows built by SOCCctv.parseLog) */
     cctvImport: function (rows) {

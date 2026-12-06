@@ -121,6 +121,26 @@ test('reading all records pages past the 1000-row cap', async () => {
   await page.close();
 });
 
+test('reading cctv_checks pages past the 400 and 1000-row caps so past months never vanish', async () => {
+  const page = await browser.newPage();
+  const chk = (i) => ({ id: 'c-' + i, check_date: '2026-01-04', nvr: 1, checker: 't', items: [], source: 'nvr_export', submitted_at: '2026-01-04T10:00:00Z' });
+  await page.route(/supabase\.co\/rest\/v1\/cctv_checks/, (route) => {
+    const r = route.request();
+    if (r.method() !== 'GET') return route.fulfill({ status: 201, body: '' });
+    const m = /offset=(\d+)/.exec(r.url()) || [0, 0];
+    const range = r.headers()['range'] || '';
+    const from = Number((/^(\d+)-/.exec(range) || [0, m[1]])[1]);
+    const n = from === 0 ? 1000 : from === 1000 ? 25 : 0;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Array.from({ length: n }, (_, i) => chk(from + i))) });
+  });
+  await page.goto(base + ADMIN, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.SOCCore && window.SOCCore.ready, null, { timeout: 20000 });
+  const res = await page.evaluate(() => window.SOCCore.cctvChecks());
+  assert.strictEqual(res.error, '');
+  assert.strictEqual(res.rows.length, 1025);
+  await page.close();
+});
+
 test('an anonymous visitor cannot read stored records', async () => {
   const cfg = fs.readFileSync(path.join(ROOT, 'soc-config.js'), 'utf8');
   const url = (cfg.match(/https:\/\/[a-z0-9]+\.supabase\.co/) || [])[0];
