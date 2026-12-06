@@ -21,7 +21,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <script src="./vendor/supabase.min.js"></script>
 <script src="./soc-config.js"></script>
-<script src="./soc-core.js?v=20261128a"></script>
+<script src="./soc-core.js?v=20261206a"></script>
 <script src="./kpi-core.js?v=20260920a"></script>
 <script src="./vendor/html2canvas.min.js"></script>
 <script src="./vendor/jspdf.umd.min.js"></script>
@@ -1357,11 +1357,30 @@
                     </button>
                   </sc-for>
                   <span style="margin-left: auto; font-size: 13px; color: var(--muted);">{{ cctv.lastText }}</span>
+                  <sc-if value="{{ cctv.move.canEdit }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ cctv.move.open }}" style="min-height: 40px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500;" style-hover="background: var(--panel-2);">📅 แก้วันที่รอบนี้</button>
+                  </sc-if>
                   <button onClick="{{ cctv.goExport }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 500;" style-hover="background: rgba(70,200,216,0.24);">⬇ ส่งออก Excel</button>
                   <label style="display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 500;">⬆ นำเข้าไฟล์จาก NVR
                     <input type="file" accept=".xlsx" onChange="{{ cctv.imp.pick }}" style="display: none;">
                   </label>
                 </div>
+                <sc-if value="{{ cctv.move.show }}" hint-placeholder-val="{{ false }}">
+                  <div onClick="{{ cctv.move.cancel }}" style="position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,0.45); display: flex; align-items: center; justify-content: center; padding: 16px;">
+                    <section role="dialog" aria-modal="true" onClick="{{ cctv.move.stop }}" style="width: min(420px, 100%); border: 1px solid var(--accent-line); border-radius: 18px; background: var(--panel); box-shadow: 0 24px 60px -20px rgba(0,0,0,0.5); padding: 18px; display: flex; flex-direction: column; gap: 12px;">
+                      <b style="font-size: 15px;">📅 แก้วันที่รอบตรวจกล้อง</b>
+                      <div style="font-size: 13px; color: var(--muted); line-height: 1.5;">ย้ายข้อมูลตรวจกล้องทั้งหมดในรอบ <b>{{ cctv.move.fromLabel }}</b> (ทั้งผลจากระบบและตรวจเองครบทุก NVR) ไปยังวันที่ใหม่</div>
+                      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--dim);">วันที่ตรวจใหม่
+                        <input type="date" value="{{ cctv.move.date }}" onChange="{{ cctv.move.setDate }}" style="min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 14px;">
+                      </label>
+                      <div style="display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 2px;">
+                        <button onClick="{{ cctv.move.pickToday }}" style="margin-right: auto; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 12.5px;">ใช้วันนี้</button>
+                        <button onClick="{{ cctv.move.cancel }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px;">ยกเลิก</button>
+                        <button onClick="{{ cctv.move.save }}" disabled="{{ cctv.move.busy }}" style="min-height: 40px; padding: 0 16px; border-radius: 10px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">{{ cctv.move.saveLabel }}</button>
+                      </div>
+                    </section>
+                  </div>
+                </sc-if>
                 <sc-if value="{{ cctv.imp.show }}" hint-placeholder-val="{{ false }}">
                   <div onClick="{{ cctv.imp.cancel }}" style="position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,0.45); display: flex; align-items: center; justify-content: center; padding: 16px;">
                     <section role="dialog" aria-modal="true" onClick="{{ cctv.imp.stop }}" style="width: min(520px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; border: 1px solid var(--accent-line); border-radius: 18px; background: var(--panel); box-shadow: 0 24px 60px -20px rgba(0,0,0,0.5); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px;">
@@ -6698,7 +6717,7 @@ class Component extends DCLogic {
   }
   buildCctvAdmin() {
     const s = this.state, core = this.core();
-    const empty = { loading: !s.cctvLoaded, ready: false, error: s.cctvError || '', stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] } };
+    const empty = { loading: !s.cctvLoaded, ready: false, error: s.cctvError || '', stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } };
     if (!s.cctvLoaded || s.cctvError) return empty;
     const cams = s.cctvCams || [], allChecks = s.cctvChecks || [];
     /* one button per check round (latest by default): a round starts on its first check day and takes
@@ -6859,8 +6878,37 @@ class Component extends DCLogic {
       cancel: () => this.setState({ cctvImp: null, cctvImpHand: null }),
       stop: (e) => { if (e && e.stopPropagation) e.stopPropagation(); }
     };
+    const roundDates = [...new Set(checks.filter(c => c.source !== 'excel').map(c => c.check_date))].sort();
+    const roundLatest = roundDates[roundDates.length - 1] || '';
+    const todayBkk = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const mv = s.cctvMove || null;
+    const move = {
+      canEdit: core.auth.isAdmin() && roundDates.length > 0,
+      show: !!mv,
+      fromLabel: mv ? mv.fromLabel : '',
+      date: mv ? mv.date : '',
+      busy: !!s.cctvMoveBusy,
+      saveLabel: s.cctvMoveBusy ? 'กำลังย้ายวันที่…' : 'บันทึกวันที่ใหม่',
+      open: () => this.setState({ cctvMove: { fromDates: roundDates, fromLabel: core.fmtDate(roundLatest), date: todayBkk } }),
+      setDate: (e) => this.setState({ cctvMove: Object.assign({}, mv, { date: e.target.value }) }),
+      pickToday: () => this.setState({ cctvMove: Object.assign({}, mv, { date: todayBkk }) }),
+      cancel: () => this.setState({ cctvMove: null }),
+      stop: (e) => { if (e && e.stopPropagation) e.stopPropagation(); },
+      save: () => {
+        if (!mv || !mv.date || s.cctvMoveBusy) return;
+        if (mv.fromDates.length === 1 && mv.fromDates[0] === mv.date) { this.setState({ cctvMove: null }); return; }
+        this.setState({ cctvMoveBusy: true });
+        core.cctvMoveDate(mv.fromDates, mv.date).then(err => {
+          this.setState({ cctvMoveBusy: false });
+          if (err) { this.flash('เปลี่ยนวันที่ไม่สำเร็จ: ' + err, 'var(--danger)'); return; }
+          this.flash('✓ ย้ายรอบตรวจกล้องจาก ' + mv.fromLabel + ' → ' + core.fmtDate(mv.date) + ' เรียบร้อย', 'var(--ok)');
+          this.setState({ cctvMove: null, cctvWeek: mv.date });
+          this.loadCctv();
+        });
+      }
+    };
     return {
-      goExport, imp,
+      goExport, imp, move,
       loading: false, ready: true, error: '', stats, tabs, panels, detail, noMatch: panels.length === 0, week,
       issues, hasIssues: issues.length > 0, weeks, totalCams: cams.filter(c => state(c) !== 'bad').length + '/' + cams.length, issueCount: (() => { const nb = cams.filter(c => state(c) === 'bad').length, ns = cams.filter(c => state(c) === 'short').length; return (nb ? 'มีกล้องเสียใช้งานไม่ได้ จำนวน ' + nb + ' กล้อง' : '') + (nb && ns ? ' · ' : '') + (ns ? 'กล้องบันทึกขาดวัน จำนวน ' + ns + ' กล้อง' : ''); })(),
       lastText: (() => { const real = checks.find(c => c.source !== 'excel');
@@ -8217,7 +8265,7 @@ class Component extends DCLogic {
       isRecords: page === 'records',
       isRoster: page === 'roster',
       isCctv: page === 'cctv',
-      cctv: page === 'cctv' ? this.buildCctvAdmin() : { loading: false, ready: false, stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] } },
+      cctv: page === 'cctv' ? this.buildCctvAdmin() : { loading: false, ready: false, stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } },
       roster: page === 'roster' ? this.buildRoster() : { loading: false, staffChips: [], cells: [], legend: [], metrics: [], form: null, editor: null, settings: {}, papers: [], progress: { show: false }, teamToday: null, importBox: null, conflicts: [], detail: false },
       isLinks: page === 'links',
       isAcc: page === 'acc',
