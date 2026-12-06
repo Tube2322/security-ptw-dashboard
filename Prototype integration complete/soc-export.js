@@ -1,37 +1,60 @@
 /* Excel builders kept out of the Admin Console so they can be read and tested on their own.
    SOCExport.cctvWorkbook fills an ExcelJS workbook with the weekly CCTV report: a monthly summary
-   (camera × week, led by the baseline or the last reading before the period) and one sheet per
-   week closing on Saturday. Inputs are plain data; nothing here touches the page or the network. */
+   (camera × check round, led by the baseline or the last reading before the period) and one sheet
+   per check round. Round numbering ("ครั้งที่ 1", "ครั้งที่ 2", ...) resets to 1 each month.
+   Inputs are plain data; nothing here touches the page or the network. */
 (function (root) {
+  /* Group non-excel checks into check rounds per month (YYYY-MM). Within the same month, checks
+     within < 4 days of the round's first day belong to that round (keyed by its last date).
+     Sequence numbers (seq: 1, 2, ...) reset to 1 whenever a new month begins. */
+  function cctvRounds(chkRows) {
+    const dates = [...new Set((chkRows || []).filter(c => c && c.source !== 'excel' && c.check_date).map(c => c.check_date))].sort();
+    const rounds = [], roundOf = {}, seqByMonth = {};
+    let grp = [];
+    const close = () => {
+      if (!grp.length) return;
+      const key = grp[grp.length - 1];
+      const month = key.slice(0, 7);
+      const seq = (seqByMonth[month] = (seqByMonth[month] || 0) + 1);
+      grp.forEach(d => { roundOf[d] = key; });
+      rounds.push({ key, dates: grp.slice(), month, seq });
+      grp = [];
+    };
+    dates.forEach(d => {
+      if (grp.length && (d.slice(0, 7) !== grp[0].slice(0, 7) || (new Date(d) - new Date(grp[0])) / 86400000 >= 4)) close();
+      grp.push(d);
+    });
+    close();
+    return { rounds, roundOf };
+  }
   /* opts: { sheet(name, head, rows, widths) -> worksheet, cams: {rows}, chk: {rows}, b: {from, to},
-     inRange(day) -> bool, label, filters: { nvr, src, st } (null = all) }; returns rows written */
+     inRange(day) -> bool, label, filters: { nvr, src, st, round } (null = all) }; returns rows written */
   function cctvWorkbook(opts) {
     const sheet = opts.sheet, cams = opts.cams, chk = opts.chk, b = opts.b, inRange = opts.inRange,
       label = opts.label, filters = opts.filters || {};
     let count = 0;
     const camOf = {}; cams.rows.forEach(c => { camOf[c.name] = c; });
-    /* a camera renamed or retired since still shows in the months it was checked */
-    chk.rows.filter(c => inRange(c.check_date) && c.source !== 'excel').forEach(ch => (ch.items || []).forEach(it => {
-      if (!camOf[it.name]) { camOf[it.name] = { name: it.name, nvr: ch.nvr, sort: 9999, capacity: null }; cams.rows.push(camOf[it.name]); } }));
+    /* compute monthly round numbers across all available checks so picking round 2 alone still keeps its "ครั้งที่ 2" label */
+    const { rounds: allRounds, roundOf } = cctvRounds(chk.rows);
+    const inRangeRounds = allRounds.filter(r => r.dates.some(inRange));
+    const fRound = Array.isArray(filters.round) && filters.round.length ? filters.round : null;
+    const pickedRounds = fRound ? inRangeRounds.filter(r => fRound.includes(r.key)) : inRangeRounds;
+    const pickedMeta = {};
+    pickedRounds.forEach(r => { pickedMeta[r.key] = r; });
     /* same rules as the page: the hand-noted baseline is not exported, and a camera the
        recorder reports broken carries no hand reading */
-    const checks = chk.rows.filter(c => inRange(c.check_date) && c.source !== 'excel')
+    const checks = chk.rows.filter(c => c.source !== 'excel' && inRange(c.check_date) && pickedMeta[roundOf[c.check_date]])
       .sort((x, y) => String(y.check_date + (y.submitted_at || '')).localeCompare(String(x.check_date + (x.submitted_at || ''))));
-    /* one sheet per weekly report, named after the Saturday that closes the week (Sun–Sat);
-       several checks in one week: the latest wins */
+    /* a camera renamed or retired since still shows in the rounds being exported */
+    checks.forEach(ch => (ch.items || []).forEach(it => {
+      if (!camOf[it.name]) { camOf[it.name] = { name: it.name, nvr: ch.nvr, sort: 9999, capacity: null }; cams.rows.push(camOf[it.name]); } }));
     const fN = filters.nvr, fS = filters.src, fSt = filters.st;
     const wantF = !fS || fS.includes('file'), wantH = !fS || fS.includes('hand');
     const MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-    /* one sheet per check round: checks within 4 days of the round's first day, keyed by its last day */
-    const roundOf = {}; let grp = [];
-    const close = () => { const last = grp[grp.length - 1]; grp.forEach(d => { roundOf[d] = last; }); grp = []; };
-    [...new Set(checks.map(c => c.check_date))].sort().forEach(d => { if (grp.length && (new Date(d) - new Date(grp[0])) / 86400000 >= 4) close(); grp.push(d); });
-    close();
-    const satOf = (day) => roundOf[day];
     const thDate = (day, short) => { const [y, m, d] = day.split('-').map(Number); return d + ' ' + MON[m - 1] + ' ' + (short ? String(y + 543).slice(2) : y + 543); };
     const weeks = {};
-    checks.forEach(ch => { const k = satOf(ch.check_date); (weeks[k] = weeks[k] || []).push(ch); });
-    const keys = Object.keys(weeks).sort();
+    checks.forEach(ch => { const k = roundOf[ch.check_date]; (weeks[k] = weeks[k] || []).push(ch); });
+    const keys = pickedRounds.map(r => r.key).filter(k => weeks[k] && weeks[k].length);
     const head = ['NVR', 'วันที่ตรวจ', 'กล้อง'].concat(wantF ? ['ดูย้อนหลังได้ อิงจากระบบ'] : [], wantH ? ['ดูย้อนหลังได้ ที่ตรวจสอบเอง'] : [], ['สรุปวันที่หายไป', 'หมายเหตุ']);
     const widths = [10, 13, 16].concat(wantF ? [24] : [], wantH ? [26] : [], [17, 40]);
     /* one colour per NVR zone: dark band on the NVR cell, light tint across the row,
@@ -76,8 +99,8 @@
        none), led by the original pre-adjustment figures when that baseline falls in the period */
     /* lead column: the original baseline when it falls inside the period, otherwise each camera's
        last reading before the period starts, so every month picks up where the last one ended */
-    const base = chk.rows.filter(c => c.source === 'excel' && inRange(c.check_date));
-    const prior = b.from ? chk.rows.filter(c => c.check_date < b.from) : [];
+    const base = fRound && !keys.length ? [] : chk.rows.filter(c => c.source === 'excel' && inRange(c.check_date));
+    const prior = fRound && !keys.length ? [] : (b.from ? chk.rows.filter(c => c.check_date < b.from) : []);
     const leadSrc = base.length ? base : prior;
     const B = {}; leadSrc.slice().sort((x, y) => (y.source === 'nvr_export') - (x.source === 'nvr_export'))
       .sort((x, y) => (y.check_date > x.check_date) - (y.check_date < x.check_date))
@@ -89,7 +112,7 @@
       const sumCams = cams.rows.filter(c => (!fN || fN.includes(String(c.nvr)))).sort((a, c) => a.nvr - c.nvr || a.sort - c.sort).filter(c => {
         if (!fSt || !lastK) return true; const e = maps[lastK].F[c.name] || maps[lastK].H[c.name]; if (!e) return fSt.includes('ยังไม่ตรวจ');
         return fSt.includes(e.it.ok === false ? 'เสีย' : c.capacity && e.it.days < c.capacity ? 'ขาดวัน' : 'ครบ'); });
-      const sHead = ['NVR', 'กล้อง'].concat(baseDay ? ['สัปดาห์ 1' + NL + thDate(baseDay) + ' (' + leadLabel + ')']: [], keys.map((k, i) => 'สัปดาห์ ' + (i + 1 + (baseDay ? 1 : 0)) + NL + 'ตรวจ ' + thDate(k)), ['หมายเหตุ']);
+      const sHead = ['NVR', 'กล้อง'].concat(baseDay ? [thDate(baseDay) + NL + '(' + leadLabel + ')'] : [], keys.map(k => 'ครั้งที่ ' + pickedMeta[k].seq + NL + 'ตรวจ ' + thDate(k)), ['หมายเหตุ']);
       const sRows = sumCams.map(c => {
         const cells = keys.map(k => { const e = maps[k].F[c.name] || maps[k].H[c.name]; return !e ? '' : e.it.ok === false ? 'เสีย' : e.it.days; });
         const lastBad = lastK && (maps[lastK].F[c.name] || {}).it && maps[lastK].F[c.name].it.ok === false;
@@ -124,8 +147,9 @@
           return ['NVR ' + c.nvr, thDate(when)].concat([c.name], wantF ? [!f ? '' : f.it.ok === false ? 'เสีย' : f.it.days] : [],
             wantH ? [!h ? '' : h.it.days] : [], [gap, [f && f.it.note, h && h.it.note].filter(Boolean).join(' / ')]);
         }).filter(Boolean);
-      const ws = sheet('ตรวจ ' + thDate(k, true), head, rows, widths);
-      ws.spliceRows(1, 0, ['รายงานประจำสัปดาห์ ตรวจ ' + thDate(k)]);
+      const seq = pickedMeta[k].seq;
+      const ws = sheet('ครั้งที่ ' + seq + ' (' + thDate(k, true) + ')', head, rows, widths);
+      ws.spliceRows(1, 0, ['รายงานตรวจกล้อง ครั้งที่ ' + seq + ' · ตรวจ ' + thDate(k)]);
       ws.mergeCells(1, 1, 1, head.length);
       ws.getRow(1).font = { bold: true, size: 14 }; ws.getRow(1).fill = { type: 'pattern', pattern: 'none' };
       ws.getRow(2).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -260,7 +284,7 @@
     /* every other filter is a field on the record itself: a plain row filter */
     return recs.filter(r => ctx.groups.every(k => { const p = P(k); return !p || p.includes((r.data || {})[k]); }));
   }
-  const api = { cctvWorkbook: cctvWorkbook, repairsSheet: repairsSheet, filterRecords: filterRecords, accWorkbook: accWorkbook };
+  const api = { cctvRounds: cctvRounds, cctvWorkbook: cctvWorkbook, repairsSheet: repairsSheet, filterRecords: filterRecords, accWorkbook: accWorkbook };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SOCExport = api;
 })(typeof window !== 'undefined' ? window : globalThis);
