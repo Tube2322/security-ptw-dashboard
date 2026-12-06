@@ -1073,6 +1073,13 @@
     cctvImport: function (rows) {
       return sb.from('cctv_checks').insert(rows).then(function (res) { return res.error ? res.error.message : ''; });
     },
+    /* admin: move every check in a round (except the excel baseline) from old check_date(s) to a new date */
+    cctvMoveDate: function (fromDates, toDate) {
+      var list = Array.isArray(fromDates) ? fromDates.filter(Boolean) : (fromDates ? [fromDates] : []);
+      if (!list.length || !/^\d{4}-\d{2}-\d{2}$/.test(String(toDate || ''))) return Promise.resolve('วันที่ไม่ถูกต้อง');
+      return sb.from('cctv_checks').update({ check_date: toDate }).in('check_date', list).neq('source', 'excel')
+        .then(function (res) { return res.error ? res.error.message : ''; });
+    },
     cctvSetCapacity: function (name, n) {
       return sb.from('cctv_cameras').update({ capacity: n }).eq('name', name).then(function (res) { return res.error ? res.error.message : ''; });
     },
