@@ -179,3 +179,28 @@ test('cctvRounds resets numbering on every new month and round filter exports on
   assert.match(values(sum, 2)[3], /ครั้งที่ 2[\s\S]*ตรวจ 13 ธ\.ค\. 2569/);
   assert.deepStrictEqual(values(sum, 3).slice(0, 4), ['NVR 1', 'FD-1-1', 31, 35]);
 });
+
+test('promoting the baseline into Nov 7 makes it ครั้งที่ 1 without a duplicate lead column and shifts 14/22/28 to 2/3/4', () => {
+  const rows = [
+    check('2026-11-07', 'portal', 2, [{ name: 'FD-2-1', days: 34, ok: true }]),
+    check('2026-11-07', 'nvr_export', 2, [{ name: 'FD-2-1', days: 30, ok: true }]),
+    check('2026-11-14', 'nvr_export', 2, [{ name: 'FD-2-1', days: 40, ok: true }]),
+    check('2026-11-22', 'nvr_export', 2, [{ name: 'FD-2-1', days: 46, ok: true }]),
+    check('2026-11-28', 'nvr_export', 2, [{ name: 'FD-2-1', days: 50, ok: true }])
+  ];
+  const { rounds } = cctvRounds(rows);
+  assert.deepStrictEqual(rounds.map(r => [r.seq, r.key]), [
+    [1, '2026-11-07'], [2, '2026-11-14'], [3, '2026-11-22'], [4, '2026-11-28']
+  ]);
+  const { wb } = build(rows);
+  assert.deepStrictEqual(wb.worksheets.map(w => w.name), [
+    'สรุปรายเดือน', 'ครั้งที่ 1 (7 พ.ย. 69)', 'ครั้งที่ 2 (14 พ.ย. 69)', 'ครั้งที่ 3 (22 พ.ย. 69)', 'ครั้งที่ 4 (28 พ.ย. 69)'
+  ]);
+  const sum = wb.worksheets[0];
+  assert.match(values(sum, 2)[2], /ครั้งที่ 1[\s\S]*ตรวจ 7 พ\.ย\. 2569/);
+  assert.deepStrictEqual(values(sum, 5).slice(0, 6), ['NVR 2', 'FD-2-1', 30, 40, 46, 50]);
+
+  /* Round 1 has no prior baseline yet, so 30 days on NVR 2 (capacity 34) is not flagged ขาดวัน */
+  const filtered = build(rows, { filters: { st: ['ขาดวัน'], round: ['2026-11-07'] } });
+  assert.strictEqual(filtered.count, 0);
+});

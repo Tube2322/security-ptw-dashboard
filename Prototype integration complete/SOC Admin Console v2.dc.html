@@ -28,9 +28,9 @@
 <script src="./vendor/qrcode.min.js"></script>
 <script src="./vendor/exceljs.min.js"></script>
 <script src="./vendor/echarts.min.js"></script>
-<script src="./soc-export.js?v=20261206a"></script>
+<script src="./soc-export.js?v=20261206b"></script>
 <script src="./soc-charts.js?v=20261121a"></script>
-<script src="./soc-cctv.js?v=20261128a"></script>
+<script src="./soc-cctv.js?v=20261206a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
 <style>
@@ -1393,7 +1393,10 @@
                   <div onClick="{{ cctv.imp.cancel }}" style="position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,0.45); display: flex; align-items: center; justify-content: center; padding: 16px;">
                     <section role="dialog" aria-modal="true" onClick="{{ cctv.imp.stop }}" style="width: min(520px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; border: 1px solid var(--accent-line); border-radius: 18px; background: var(--panel); box-shadow: 0 24px 60px -20px rgba(0,0,0,0.5); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px;">
                       <b style="font-size: 15px; word-break: break-all;">{{ cctv.imp.title }}</b>
-                      <span style="font-size: 13px; color: var(--muted);">ผลจากระบบ วันที่ {{ cctv.imp.date }}</span>
+                      <label style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted);">
+                        <span>ผลจากระบบ วันที่ <b>{{ cctv.imp.date }}</b></span>
+                        <input type="date" value="{{ cctv.imp.dateVal }}" onChange="{{ cctv.imp.setDate }}" aria-label="วันที่รอบตรวจ" style="min-height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 13px;">
+                      </label>
                       <sc-for list="{{ cctv.imp.rows }}" as="r" hint-placeholder-count="6">
                         <div style="display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); font-size: 13px;"><b>{{ r.label }}</b><span style="text-align: right;">{{ r.text }}</span></div>
                       </sc-for>
@@ -6799,8 +6802,10 @@ class Component extends DCLogic {
     /* readings and status rules live in soc-cctv.js (shared, unit-tested) */
     const R = window.SOCCctv, rd = R.readings(checks);
     const latest = rd.latest, history = rd.history, nvrLast = rd.nvrLast, latestFile = rd.latestFile, latestHand = rd.latestHand, nvrFile = rd.nvrFile, nvrHand = rd.nvrHand;
-    const readText = R.readText, shortOf = R.shortOf;
-    const state = (c) => R.status(c, latest[c.name]);
+    const hasBase = R.roundHasBaseline(allChecks, rounds, wkSel);
+    const baseCap = (c) => (hasBase ? c.capacity : null);
+    const readText = R.readText, shortOf = (c, r) => R.shortOf({ capacity: baseCap(c) }, r);
+    const state = (c) => R.status({ capacity: baseCap(c) }, latest[c.name]);
     const STY = {
       ok: { label: 'ครบ', dot: '#3fbf8f', bg: 'var(--panel)', border: '1px solid var(--line)', fg: 'var(--text)' },
       short: { label: 'ขาดวัน', dot: '#d9a21b', bg: 'rgba(217,162,27,0.10)', border: '1px solid rgba(217,162,27,0.45)', fg: 'color-mix(in srgb, #b7851a 85%, var(--text))' },
@@ -6846,7 +6851,7 @@ class Component extends DCLogic {
     const pct = (n, d) => (d ? Math.round(n / d * 1000) / 10 : 0) + '%';
     const panels = (tab === 'all' ? [1, 2, 3, 4, 5, 6] : [tab]).map(n => {
       const list = cams.filter(c => c.nvr === n), shown = list.filter(c => filter === 'all' || state(c) === filter), last = nvrLast[n];
-      const caps = list.map(c => c.capacity).filter(Boolean);
+      const caps = hasBase ? list.map(c => c.capacity).filter(Boolean) : [];
       return {
         title: 'NVR ' + n, show: shown.length > 0,
         sub: list.length + ' กล้อง' + (caps.length ? ' · ข้อมูลเดิมก่อนปรับ ' + Math.min(...caps) + (Math.max(...caps) !== Math.min(...caps) ? '–' + Math.max(...caps) : '') + ' วัน' : '')
@@ -6856,15 +6861,15 @@ class Component extends DCLogic {
         handWhen: nvrHand[n] ? core.fmtDate(nvrHand[n].check_date) + (nvrHand[n].source === 'excel' ? ' · ข้อมูลตั้งต้น' : ' · ' + nvrHand[n].checker) : 'ยังไม่มี',
         okW: pct(count(list, 'ok'), list.length), shortW: pct(count(list, 'short'), list.length), badW: pct(count(list, 'bad'), list.length),
         cams: shown.map(c => {
-          const l = latest[c.name], st = state(c), sty = STY[st], sel = s.cctvSel === c.name, short = shortOf(c, l);
+          const l = latest[c.name], st = state(c), sty = STY[st], sel = s.cctvSel === c.name, short = shortOf(c, l), cap = baseCap(c);
           return { name: c.name, fg: sty.fg, bg: sty.bg, border: sel ? '2px solid var(--accent)' : sty.border,
-            value: st === 'bad' ? 'เสีย' : (l && l.days != null ? String(l.days) : '—'), cap: st === 'bad' || !c.capacity ? '' : '/' + c.capacity,
+            value: st === 'bad' ? 'เสีย' : (l && l.days != null ? String(l.days) : '—'), cap: st === 'bad' || !cap ? '' : '/' + cap,
             fileVal: readText(latestFile[c.name]), handVal: readText(latestHand[c.name]),
             fileFg: latestFile[c.name] && !latestFile[c.name].ok ? 'var(--danger)' : 'var(--text)',
             handFg: latestHand[c.name] && !latestHand[c.name].ok ? 'var(--danger)' : 'var(--muted)',
-            capText: c.capacity && latestFile[c.name] && latestFile[c.name].ok ? '/' + c.capacity : '', baseVal: st !== 'bad' && c.capacity ? String(c.capacity) : '—',
+            capText: cap && latestFile[c.name] && latestFile[c.name].ok ? '/' + cap : '', baseVal: st !== 'bad' && cap ? String(cap) : '—',
             badge: short ? '−' + short : '', badgeBg: '#d9a21b',
-            title: c.name + ' · ' + (st === 'short' ? 'ขาด ' + short + ' วัน' : sty.label) + (l && l.days != null ? ' · ดูได้ ' + l.days + ' วัน' : '') + (st !== 'bad' && c.capacity ? ' · ข้อมูลเดิมก่อนปรับ ' + c.capacity + ' วัน' : ''),
+            title: c.name + ' · ' + (st === 'short' ? 'ขาด ' + short + ' วัน' : sty.label) + (l && l.days != null ? ' · ดูได้ ' + l.days + ' วัน' : '') + (st !== 'bad' && cap ? ' · ข้อมูลเดิมก่อนปรับ ' + cap + ' วัน' : ''),
             pick: () => this.setState({ cctvSel: sel ? null : c.name }) };
         })
       };
@@ -6876,7 +6881,7 @@ class Component extends DCLogic {
       detail = {
         title: sel.name, sub: 'NVR ' + sel.nvr + ' · ' + STY[st].label + (l && l.note ? ' · ' + l.note : ''),
         facts: [
-          { k: 'ข้อมูลเดิมก่อนปรับ', v: st !== 'bad' && sel.capacity ? sel.capacity + ' วัน' : '—', fg: 'var(--text)' },
+          { k: 'ข้อมูลเดิมก่อนปรับ', v: st !== 'bad' && baseCap(sel) ? baseCap(sel) + ' วัน' : '—', fg: 'var(--text)' },
           { k: 'จากระบบ', v: readText(latestFile[sel.name]) + (latestFile[sel.name] && latestFile[sel.name].ok && latestFile[sel.name].days != null ? ' วัน' : ''), fg: 'var(--text)' },
           { k: 'ตรวจเอง', v: readText(latestHand[sel.name]) + (latestHand[sel.name] && latestHand[sel.name].ok && latestHand[sel.name].days != null ? ' วัน' : ''), fg: 'var(--muted)' },
           { k: 'ขาด', v: st === 'short' ? shortOf(sel, l) + ' วัน' : '—', fg: st === 'short' ? STY.short.fg : 'var(--dim)' }
@@ -6905,40 +6910,44 @@ class Component extends DCLogic {
     };
     /* upload the NVR's Recording Status Log (.xlsx): parsed in the page, shown for a check, then filed */
     const ip = s.cctvImp;
+    const impDate = s.cctvImpDate != null ? s.cctvImpDate : (ip && ip.date) || '';
+    const impValid = /^\d{4}-\d{2}-\d{2}$/.test(impDate);
+    const impDup = !!(ip && impValid && allChecks.some(c => c.source === 'nvr_export' && c.check_date === impDate));
     const imp = {
       pick: (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
         f.arrayBuffer().then(buf => { const wb = new ExcelJS.Workbook(); return wb.xlsx.load(buf).then(() => wb); }).then(wb => {
           const rows = []; wb.worksheets[0].eachRow(r => rows.push(r.values.slice(1).map(v => v && typeof v === 'object' ? (v.text || v.result || String(v)) : v)));
           const p = R.parseLog(rows, cams);
           if (!p.date || !p.checks.length) { this.flash('ไฟล์นี้ไม่ใช่ Recording Status Log จาก NVR', 'var(--warn)'); return; }
-          const dup = allChecks.some(c => c.source === 'nvr_export' && c.check_date === p.date);
-          this.setState({ cctvImp: Object.assign(p, { file: f.name, dup }) });
+          this.setState({ cctvImp: Object.assign(p, { file: f.name }), cctvImpDate: p.date });
         }).catch(err => this.flash('อ่านไฟล์ไม่ได้: ' + err.message, 'var(--danger)')); },
       show: !!ip,
-      title: ip ? 'นำเข้า ' + ip.file : '', date: ip ? core.fmtDate(ip.date) : '',
+      title: ip ? 'นำเข้า ' + ip.file : '', date: impValid ? core.fmtDate(impDate) : '—', dateVal: impDate,
+      setDate: (e) => this.setState({ cctvImpDate: e.target.value }),
       rows: ip ? ip.checks.map(c => { const d = [...new Set(c.items.filter(i => i.ok).map(i => i.days))].sort((a, b) => a - b);
         return { label: 'NVR ' + c.nvr, text: c.items.length + ' กล้อง · ' + d.join(' / ') + ' วัน' + (c.items.some(i => !i.ok) ? ' · เสีย ' + c.items.filter(i => !i.ok).length : '') }; }) : [],
       broken: ip ? ip.broken : [], hasBroken: !!(ip && ip.broken.length),
-      warn: ip ? [ip.dup ? 'วันที่นี้นำเข้าไฟล์ไปแล้ว — ไม่บันทึกไฟล์ซ้ำ' : '', ip.missing.length ? 'ไม่พบในไฟล์ ' + ip.missing.length + ' กล้อง: ' + ip.missing.join(', ') : '',
+      warn: ip ? [impDup ? 'วันที่นี้นำเข้าไฟล์ไปแล้ว — ไม่บันทึกไฟล์ซ้ำ' : '', ip.missing.length ? 'ไม่พบในไฟล์ ' + ip.missing.length + ' กล้อง: ' + ip.missing.join(', ') : '',
         ip.extra.length ? 'ในไฟล์แต่ไม่มีในทะเบียน ' + ip.extra.length + ': ' + ip.extra.join(', ') : ''].filter(Boolean).join(' · ') : '',
       /* hand-noted days per NVR (read off each NVR's screen), filed with the file as the "ตรวจเอง" check */
       hand: [1, 2, 3, 4, 5, 6].map(n => ({ label: 'NVR ' + n, value: (s.cctvImpHand || {})[n] || '',
         set: (e) => this.setState({ cctvImpHand: Object.assign({}, s.cctvImpHand, { [n]: e.target.value.replace(/\D/g, '') }) }) })),
-      noSave: !(ip && !s.cctvImpBusy && (!ip.dup || Object.values(s.cctvImpHand || {}).some(Boolean))),
+      noSave: !(ip && impValid && !s.cctvImpBusy && (!impDup || Object.values(s.cctvImpHand || {}).some(Boolean))),
       saveLabel: s.cctvImpBusy ? 'กำลังบันทึก…' : 'บันทึกเข้าระบบ',
-      save: () => { if (!ip || s.cctvImpBusy) return;
+      save: () => { if (!ip || !impValid || s.cctvImpBusy) return;
         const H = s.cctvImpHand || {}, hand = ip.checks.filter(c => +H[c.nvr] > 0);
-        if (ip.dup && !hand.length) return;
+        if (impDup && !hand.length) return;
+        const impChecks = ip.checks.map(c => Object.assign({}, c, { check_date: impDate }));
         this.setState({ cctvImpBusy: true });
-        (ip.dup ? Promise.resolve('') : core.cctvImport(ip.checks)).then(err => {
+        (impDup ? Promise.resolve('') : core.cctvImport(impChecks)).then(err => {
           if (err) return err;
-          return hand.reduce((p, c) => p.then(e => e || core.cctvSubmit(ip.date, c.nvr, 'กรอกมือ (จดจากหน้าจอ NVR)',
+          return hand.reduce((p, c) => p.then(e => e || core.cctvSubmit(impDate, c.nvr, 'กรอกมือ (จดจากหน้าจอ NVR)',
             c.items.map(i => ({ name: i.name, days: +H[c.nvr], ok: true })))), Promise.resolve(''));
         }).then(err => { this.setState({ cctvImpBusy: false });
           if (err) { this.flash('บันทึกไม่สำเร็จ: ' + err, 'var(--danger)'); this.loadCctv(); return; }
-          this.flash('✓ บันทึก ' + core.fmtDate(ip.date) + (ip.dup ? '' : ' · ผลจากระบบ') + (hand.length ? ' · ตรวจเอง ' + hand.length + ' NVR' : ''), 'var(--ok)');
-          this.setState({ cctvImp: null, cctvImpHand: null, cctvMonth: null, cctvWeek: null }); this.loadCctv(); }); },
-      cancel: () => this.setState({ cctvImp: null, cctvImpHand: null }),
+          this.flash('✓ บันทึก ' + core.fmtDate(impDate) + (impDup ? '' : ' · ผลจากระบบ') + (hand.length ? ' · ตรวจเอง ' + hand.length + ' NVR' : ''), 'var(--ok)');
+          this.setState({ cctvImp: null, cctvImpDate: null, cctvImpHand: null, cctvMonth: impDate.slice(0, 7), cctvWeek: impDate }); this.loadCctv(); }); },
+      cancel: () => this.setState({ cctvImp: null, cctvImpDate: null, cctvImpHand: null }),
       stop: (e) => { if (e && e.stopPropagation) e.stopPropagation(); }
     };
     const roundDates = [...new Set(checks.filter(c => c.source !== 'excel').map(c => c.check_date))].sort();

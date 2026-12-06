@@ -63,3 +63,20 @@ test('parseLog: Recording Status Log rows become one nvr_export check per NVR, b
   assert.strictEqual(p.checks[2].items[0].note, 'ไม่มีภาพบันทึก (0 วัน)');
   assert.deepStrictEqual(p.missing, ['FD-9-9']); assert.deepStrictEqual(p.extra, ['X-1']);
 });
+
+test('roundHasBaseline: first round without an earlier excel baseline has none yet; later rounds do', () => {
+  const withExcel = [
+    ck('2026-11-10', 'excel', 1, [{ name: 'A', days: 28, ok: true }]),
+    ck('2026-11-14', 'nvr_export', 1, [{ name: 'A', days: 32, ok: true }])
+  ];
+  assert.strictEqual(C.roundHasBaseline(withExcel, [{ key: '2026-11-14' }], '2026-11-14'), true);
+
+  const promoted = [
+    ck('2026-11-07', 'portal', 1, [{ name: 'A', days: 28, ok: true }]),
+    ck('2026-11-07', 'nvr_export', 1, [{ name: 'A', days: 30, ok: true }]),
+    ck('2026-11-14', 'nvr_export', 1, [{ name: 'A', days: 32, ok: true }])
+  ];
+  const rounds = [{ key: '2026-11-07' }, { key: '2026-11-14' }];
+  assert.strictEqual(C.roundHasBaseline(promoted, rounds, '2026-11-07'), false);
+  assert.strictEqual(C.roundHasBaseline(promoted, rounds, '2026-11-14'), true);
+});
