@@ -107,11 +107,14 @@
       .forEach(ch => (ch.items || []).forEach(it => { if (!(it.name in B)) B[it.name] = it; }));
     const baseDay = base.length ? base.map(c => c.check_date).sort()[0] : prior.length ? prior.map(c => c.check_date).sort().pop() : null;
     const leadLabel = base.length ? 'ข้อมูลเดิม' : 'ยกมาจากครั้งก่อน';
+    const hasBase = (k) => !k ? true : (chk.rows.some(c => c && c.source === 'excel' && c.check_date && c.check_date <= k) || (allRounds.length > 0 && k > allRounds[0].key));
     if (keys.length || baseDay) {
       const lastK = keys[keys.length - 1];
+      const lastCapOf = (c) => (hasBase(lastK) ? c.capacity : null);
       const sumCams = cams.rows.filter(c => (!fN || fN.includes(String(c.nvr)))).sort((a, c) => a.nvr - c.nvr || a.sort - c.sort).filter(c => {
         if (!fSt || !lastK) return true; const e = maps[lastK].F[c.name] || maps[lastK].H[c.name]; if (!e) return fSt.includes('ยังไม่ตรวจ');
-        return fSt.includes(e.it.ok === false ? 'เสีย' : c.capacity && e.it.days < c.capacity ? 'ขาดวัน' : 'ครบ'); });
+        const cap = lastCapOf(c);
+        return fSt.includes(e.it.ok === false ? 'เสีย' : cap && e.it.days < cap ? 'ขาดวัน' : 'ครบ'); });
       const sHead = ['NVR', 'กล้อง'].concat(baseDay ? [thDate(baseDay) + NL + '(' + leadLabel + ')'] : [], keys.map(k => 'ครั้งที่ ' + pickedMeta[k].seq + NL + 'ตรวจ ' + thDate(k)), ['หมายเหตุ']);
       const sRows = sumCams.map(c => {
         const cells = keys.map(k => { const e = maps[k].F[c.name] || maps[k].H[c.name]; return !e ? '' : e.it.ok === false ? 'เสีย' : e.it.days; });
@@ -135,10 +138,11 @@
     }
     keys.forEach(k => {
       const { F, H } = maps[k];
+      const useCap = hasBase(k);
       const rows = cams.rows.filter(c => (!fN || fN.includes(String(c.nvr))) && (F[c.name] || H[c.name]))
         .sort((a, c) => a.nvr - c.nvr || a.sort - c.sort).map(c => {
-          const f = F[c.name], h = H[c.name], bad = (f || h).it.ok === false;
-          const st = bad ? 'เสีย' : (c.capacity && Math.min(f ? f.it.days : 1e9, h ? h.it.days : 1e9) < c.capacity ? 'ขาดวัน' : 'ครบ');
+          const f = F[c.name], h = H[c.name], bad = (f || h).it.ok === false, cap = useCap ? c.capacity : null;
+          const st = bad ? 'เสีย' : (cap && Math.min(f ? f.it.days : 1e9, h ? h.it.days : 1e9) < cap ? 'ขาดวัน' : 'ครบ');
           if (fSt && !fSt.includes(st)) return null;
           const when = [f, h].filter(Boolean).map(e => e.ch.check_date).sort().pop();
           const d = f && h && f.it.days != null && h.it.days != null ? h.it.days - f.it.days : null;

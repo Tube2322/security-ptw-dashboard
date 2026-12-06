@@ -29,6 +29,14 @@
   /* 'none' | 'bad' | 'short' | 'ok' from a camera's current reading */
   function status(cam, r) { return !r ? 'none' : !r.ok ? 'bad' : shortOf(cam, r) > 0 ? 'short' : 'ok'; }
   function readText(r) { return !r ? '—' : !r.ok ? 'เสีย' : r.days == null ? '—' : String(r.days); }
+  /* A round has a pre-adjustment baseline ("ข้อมูลเดิม") when an 'excel' baseline exists at or
+     before it, or when an earlier visible round came before it; the first round without one has none. */
+  function roundHasBaseline(allChecks, rounds, roundKey) {
+    if (!roundKey) return true;
+    const hasExcel = (allChecks || []).some(c => c && c.source === 'excel' && c.check_date && c.check_date <= roundKey);
+    if (hasExcel) return true;
+    return !!(rounds && rounds.length && roundKey > rounds[0].key);
+  }
   /* the NVR's "Recording Status Log" export (sheet rows as arrays) → one nvr_export check per NVR.
      Cameras are matched to the register by name (spaces and the FD- prefix ignored) and take the
      register's NVR. 0 days = no footage; a recording that ended before the newest end date = stopped. */
@@ -57,7 +65,7 @@
       checker: 'Recording Status Log (export ' + (at.date ? at.date.slice(8) + '/' + at.date.slice(5, 7) + ' ' + at.time : '') + ')', items: by[n] }));
     return { date: at.date || '', checks, missing, extra: Object.keys(byKey), broken, total: data.length };
   }
-  const api = { readings, shortOf, status, readText, parseLog };
+  const api = { readings, shortOf, status, readText, roundHasBaseline, parseLog };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SOCCctv = api;
 })(typeof window !== 'undefined' ? window : globalThis);
