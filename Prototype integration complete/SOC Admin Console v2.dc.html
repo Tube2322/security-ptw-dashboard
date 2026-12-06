@@ -28,7 +28,7 @@
 <script src="./vendor/qrcode.min.js"></script>
 <script src="./vendor/exceljs.min.js"></script>
 <script src="./vendor/echarts.min.js"></script>
-<script src="./soc-export.js?v=20261128a"></script>
+<script src="./soc-export.js?v=20261206a"></script>
 <script src="./soc-charts.js?v=20261121a"></script>
 <script src="./soc-cctv.js?v=20261128a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
@@ -1341,12 +1341,20 @@
             <sc-if value="{{ cctv.error }}" hint-placeholder-val="{{ false }}"><div style="padding: 12px 14px; border-radius: 12px; background: rgba(209,72,58,0.1); color: var(--danger); font-size: 13px;">โหลดไม่สำเร็จ: {{ cctv.error }}</div></sc-if>
             <sc-if value="{{ cctv.ready }}" hint-placeholder-val="{{ false }}">
               <div style="display: flex; flex-direction: column; gap: 18px; min-width: 0;">
-                <!-- one button per weekly check (week closing on Saturday): the page shows that week -->
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
-                  <span style="font-size: 12px; color: var(--muted); margin-right: 2px;">สัปดาห์ที่ตรวจ</span>
-                  <sc-for list="{{ cctv.weeks }}" as="wk" hint-placeholder-count="2">
-                    <button onClick="{{ wk.pick }}" style="min-height: 36px; padding: 0 14px; border-radius: 99px; cursor: pointer; font-size: 13px; border: 1px solid {{ wk.border }}; background: {{ wk.bg }}; color: {{ wk.fg }};">{{ wk.label }}</button>
-                  </sc-for>
+                <!-- month selector + round selector (round count resets to ครั้งที่ 1 every month) -->
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                    <span style="font-size: 12px; color: var(--muted); margin-right: 2px;">เดือน</span>
+                    <sc-for list="{{ cctv.months }}" as="mo" hint-placeholder-count="2">
+                      <button onClick="{{ mo.pick }}" style="min-height: 34px; padding: 0 13px; border-radius: 99px; cursor: pointer; font-size: 13px; font-weight: {{ mo.weight }}; border: 1px solid {{ mo.border }}; background: {{ mo.bg }}; color: {{ mo.fg }};">{{ mo.label }}</button>
+                    </sc-for>
+                  </div>
+                  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                    <span style="font-size: 12px; color: var(--muted); margin-right: 2px;">รอบตรวจ</span>
+                    <sc-for list="{{ cctv.weeks }}" as="wk" hint-placeholder-count="2">
+                      <button onClick="{{ wk.pick }}" style="min-height: 36px; padding: 0 14px; border-radius: 99px; cursor: pointer; font-size: 13px; border: 1px solid {{ wk.border }}; background: {{ wk.bg }}; color: {{ wk.fg }};">{{ wk.label }}</button>
+                    </sc-for>
+                  </div>
                 </div>
                 <!-- one line of status: what is fine, what needs attention -->
                 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
@@ -5425,6 +5433,21 @@ class Component extends DCLogic {
      the form); column filters blank the fields that weren't picked (traffic records hold day AND
      night, car AND motorcycle in one row, so dropping the row would lose the other half).
      Nothing picked in a group = everything. Options come from the live form where possible. */
+  cctvRoundsInPeriod() {
+    if (!window.SOCExport || !window.SOCExport.cctvRounds) return [];
+    const b = this.pdfBounds();
+    const inRange = (d) => (!b.from || d >= b.from) && (!b.to || d <= b.to);
+    return window.SOCExport.cctvRounds(this.state.cctvChecks || []).rounds.filter(r => r.dates.some(inRange));
+  }
+  exportFiltersWithoutCctvRound() {
+    const all = Object.assign({}, this.state.exportFilters || {});
+    if (all.x_cctv && all.x_cctv.round) {
+      const nextCctv = Object.assign({}, all.x_cctv);
+      delete nextCctv.round;
+      all.x_cctv = nextCctv;
+    }
+    return all;
+  }
   exportFilterDefs(mod) {
     const core = this.core(), m = core.module(mod) || {};
     const optsOf = (fid) => ((core.field(mod, fid) || {}).options || []).map(o => [o, fid === 'elevator_lift' ? liftCode(o) : o]);
@@ -5444,10 +5467,19 @@ class Component extends DCLogic {
     if (m.kind === 'checkpoint') return [
       { key: 'checkpoint_shift', label: 'กะ', opts: optsOf('checkpoint_shift') },
       { key: 'checkpoint_point', label: 'จุดที่ตรวจ', opts: optsOf('checkpoint_point') }];
-    if (mod === 'x_cctv') return [
-      { key: 'nvr', label: 'NVR', opts: [1, 2, 3, 4, 5, 6].map(n => [String(n), 'NVR ' + n]) },
-      { key: 'src', label: 'แหล่งข้อมูล', opts: [['file', 'จากระบบ'], ['hand', 'ตรวจเอง']] },
-      { key: 'st', label: 'สถานะกล้อง', opts: [['ครบ', 'ครบ'], ['ขาดวัน', 'ขาดวัน'], ['เสีย', 'เสีย'], ['ยังไม่ตรวจ', 'ยังไม่ตรวจ']] }];
+    if (mod === 'x_cctv') {
+      const rounds = this.cctvRoundsInPeriod();
+      const defs = [];
+      if (rounds.length) {
+        defs.push({ key: 'round', label: 'ครั้งที่ตรวจ (เลือกได้มากกว่า 1)',
+          opts: rounds.map(r => [r.key, 'ครั้งที่ ' + r.seq + ' · ' + core.fmtDate(r.key)]) });
+      }
+      return defs.concat([
+        { key: 'nvr', label: 'NVR', opts: [1, 2, 3, 4, 5, 6].map(n => [String(n), 'NVR ' + n]) },
+        { key: 'src', label: 'แหล่งข้อมูล', opts: [['file', 'จากระบบ'], ['hand', 'ตรวจเอง']] },
+        { key: 'st', label: 'สถานะกล้อง', opts: [['ครบ', 'ครบ'], ['ขาดวัน', 'ขาดวัน'], ['เสีย', 'เสีย'], ['ยังไม่ตรวจ', 'ยังไม่ตรวจ']] }
+      ]);
+    }
     if (mod === 'x_repairs') return [
       { key: 'st', label: 'สถานะงาน', opts: [['open', 'ยังไม่เสร็จ'], ['done', 'เสร็จ/ปิดแล้ว'], ['rejected', 'ไม่อนุมัติ']] },
       { key: 'topic', label: 'หัวข้อ', opts: ['ACC', 'CCTV', 'ถังดับเพลิง', 'ประตูหนีไฟ', 'รถกอล์ฟ', 'อื่นๆ'].map(t => [t, t]) }];
@@ -5590,9 +5622,13 @@ class Component extends DCLogic {
            past month exports in full however much history has piled up */
         const pre = b.from ? this.pdfShiftDay(b.from, -62) : '';
         const [cams, chk] = await Promise.all([core.cctvCameras(), core.cctvChecks(pre || undefined, b.to || undefined)]);
+        const rawRound = this.exportPick('round');
+        const validKeys = new Set(window.SOCExport.cctvRounds(chk.rows || []).rounds.filter(r => r.dates.some(inRange)).map(r => r.key));
+        const roundPick = rawRound && validKeys.size ? rawRound.filter(k => validKeys.has(k)) : rawRound;
         count = window.SOCExport.cctvWorkbook({ sheet, cams, chk, b, inRange, label,
-          filters: { nvr: this.exportPick('nvr'), src: this.exportPick('src'), st: this.exportPick('st') } });
-        file = 'รายงานตรวจกล้องประจำสัปดาห์';
+          filters: { nvr: this.exportPick('nvr'), src: this.exportPick('src'), st: this.exportPick('st'),
+            round: roundPick && roundPick.length ? roundPick : null } });
+        file = 'รายงานตรวจกล้องประจำสัปดาห์' + (roundPick && roundPick.length === 1 ? '_' + roundPick[0] : '');
       } else {
         const res = await core.repairJobs();
         count = window.SOCExport.repairsSheet({ sheet, rows: res.rows, inRange, filters: { st: this.exportPick('st'), topic: this.exportPick('topic') } }); file = 'งานซ่อม';
@@ -5601,7 +5637,10 @@ class Component extends DCLogic {
       const buf = await wb.xlsx.writeBuffer();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-      a.download = file + '_' + (b.from || 'ทั้งหมด') + (b.to && b.to !== b.from ? '_' + b.to : '') + '.xlsx';
+      const suffix = kind === 'x_cctv' && /_\d{4}-\d{2}-\d{2}$/.test(file)
+        ? ''
+        : ('_' + (b.from || 'ทั้งหมด') + (b.to && b.to !== b.from ? '_' + b.to : ''));
+      a.download = file + suffix + '.xlsx';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       this.flash('✓ ส่งออก ' + file + ' (' + label + ') ' + count + ' รายการ');
@@ -6717,23 +6756,42 @@ class Component extends DCLogic {
   }
   buildCctvAdmin() {
     const s = this.state, core = this.core();
-    const empty = { loading: !s.cctvLoaded, ready: false, error: s.cctvError || '', stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } };
+    const empty = { loading: !s.cctvLoaded, ready: false, error: s.cctvError || '', stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, months: [], weeks: [], imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } };
     if (!s.cctvLoaded || s.cctvError) return empty;
     const cams = s.cctvCams || [], allChecks = s.cctvChecks || [];
-    /* one button per check round (latest by default): a round starts on its first check day and takes
-       checks within 4 days, so a Sunday check is not merged into the next Saturday's */
-    const rounds = {}; let rStart = '';
-    [...new Set(allChecks.filter(c => c.source !== 'excel').map(c => c.check_date))].sort().forEach(d => {
-      if (!rStart || (new Date(d) - new Date(rStart)) / 86400000 >= 4) rStart = d; rounds[d] = rStart; });
-    const satOf = (day) => rounds[day];
-    const weekKeys = [...new Set(allChecks.filter(c => c.source !== 'excel').map(c => satOf(c.check_date)))].sort();
-    const wkSel = weekKeys.includes(s.cctvWeek) ? s.cctvWeek : weekKeys[weekKeys.length - 1];
-    /* only that week's checks, so each week stands on its own */
-    const checks = wkSel ? allChecks.filter(c => c.source !== 'excel' && satOf(c.check_date) === wkSel) : allChecks;
-    const weeks = weekKeys.map((k, i) => { const on = k === wkSel;
-      const day = allChecks.filter(c => c.source !== 'excel' && satOf(c.check_date) === k).map(c => c.check_date).sort().pop();
-      return { label: 'สัปดาห์ที่ ' + (i + 1) + ' · ตรวจ ' + core.fmtDate(day), border: on ? 'var(--accent-line)' : 'var(--line)',
-        bg: on ? 'var(--accent-soft)' : 'var(--panel)', fg: on ? 'var(--accent)' : 'var(--text)', pick: () => this.setState({ cctvWeek: k, cctvSel: null }) }; });
+    /* Group checks into rounds per month (YYYY-MM) so each new month resets to ครั้งที่ 1 */
+    const { rounds, roundOf } = window.SOCExport.cctvRounds(allChecks);
+    const monthKeys = [...new Set(rounds.map(r => r.month))].sort();
+    const weekMatch = rounds.find(r => r.key === s.cctvWeek);
+    const mSel = monthKeys.includes(s.cctvMonth) ? s.cctvMonth : (weekMatch ? weekMatch.month : monthKeys[monthKeys.length - 1]);
+    const monthRounds = mSel ? rounds.filter(r => r.month === mSel) : [];
+    const wkSel = monthRounds.some(r => r.key === s.cctvWeek) ? s.cctvWeek : (monthRounds[monthRounds.length - 1] || {}).key;
+    /* only the chosen round's checks, so each check stands on its own */
+    const checks = wkSel ? allChecks.filter(c => c.source !== 'excel' && roundOf[c.check_date] === wkSel) : allChecks;
+    const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+    const months = monthKeys.map(m => {
+      const on = m === mSel;
+      const nRounds = rounds.filter(r => r.month === m).length;
+      const [y, mo] = m.split('-').map(Number);
+      return {
+        label: TH_MON[mo - 1] + ' ' + (y + 543) + ' (' + nRounds + ' ครั้ง)',
+        border: on ? 'var(--accent-line)' : 'var(--line)',
+        bg: on ? 'var(--accent-soft)' : 'var(--panel)',
+        fg: on ? 'var(--accent)' : 'var(--text)',
+        weight: on ? '600' : '400',
+        pick: () => this.setState({ cctvMonth: m, cctvWeek: null, cctvSel: null })
+      };
+    });
+    const weeks = monthRounds.map(r => {
+      const on = r.key === wkSel;
+      return {
+        label: 'ครั้งที่ ' + r.seq + ' · ตรวจ ' + core.fmtDate(r.key),
+        border: on ? 'var(--accent-line)' : 'var(--line)',
+        bg: on ? 'var(--accent-soft)' : 'var(--panel)',
+        fg: on ? 'var(--accent)' : 'var(--text)',
+        pick: () => this.setState({ cctvMonth: mSel, cctvWeek: r.key, cctvSel: null })
+      };
+    });
     /* checks arrive newest first: a camera's first reading is its current state */
     /* two kinds of reading: exported straight from the NVR's own recording log (exact) and typed by
        hand (the weekly portal check and the original hand-noted Excel baseline). They are kept apart
@@ -6839,7 +6897,12 @@ class Component extends DCLogic {
     }
     /* exporting lives on the Report Export page (one place, one column set): this button only
        opens it with the weekly-CCTV topic already picked */
-    const goExport = () => { this.go('pdf'); this.setState({ pdfModule: 'x_cctv' }); };
+    const goExport = () => {
+      const yr = mSel ? Number(mSel.slice(0, 4)) : new Date().getFullYear();
+      const mo = mSel ? Number(mSel.slice(5, 7)) - 1 : new Date().getMonth();
+      this.go('pdf');
+      this.setState({ pdfModule: 'x_cctv', pdfPeriod: 'month', pdfPeriodYear: yr, pdfPeriodMonth: mo, exportFilters: this.exportFiltersWithoutCctvRound() });
+    };
     /* upload the NVR's Recording Status Log (.xlsx): parsed in the page, shown for a check, then filed */
     const ip = s.cctvImp;
     const imp = {
@@ -6874,7 +6937,7 @@ class Component extends DCLogic {
         }).then(err => { this.setState({ cctvImpBusy: false });
           if (err) { this.flash('บันทึกไม่สำเร็จ: ' + err, 'var(--danger)'); this.loadCctv(); return; }
           this.flash('✓ บันทึก ' + core.fmtDate(ip.date) + (ip.dup ? '' : ' · ผลจากระบบ') + (hand.length ? ' · ตรวจเอง ' + hand.length + ' NVR' : ''), 'var(--ok)');
-          this.setState({ cctvImp: null, cctvImpHand: null, cctvWeek: null }); this.loadCctv(); }); },
+          this.setState({ cctvImp: null, cctvImpHand: null, cctvMonth: null, cctvWeek: null }); this.loadCctv(); }); },
       cancel: () => this.setState({ cctvImp: null, cctvImpHand: null }),
       stop: (e) => { if (e && e.stopPropagation) e.stopPropagation(); }
     };
@@ -6902,7 +6965,7 @@ class Component extends DCLogic {
           this.setState({ cctvMoveBusy: false });
           if (err) { this.flash('เปลี่ยนวันที่ไม่สำเร็จ: ' + err, 'var(--danger)'); return; }
           this.flash('✓ ย้ายรอบตรวจกล้องจาก ' + mv.fromLabel + ' → ' + core.fmtDate(mv.date) + ' เรียบร้อย', 'var(--ok)');
-          this.setState({ cctvMove: null, cctvWeek: mv.date });
+          this.setState({ cctvMove: null, cctvMonth: mv.date.slice(0, 7), cctvWeek: mv.date });
           this.loadCctv();
         });
       }
@@ -6910,7 +6973,7 @@ class Component extends DCLogic {
     return {
       goExport, imp, move,
       loading: false, ready: true, error: '', stats, tabs, panels, detail, noMatch: panels.length === 0, week,
-      issues, hasIssues: issues.length > 0, weeks, totalCams: cams.filter(c => state(c) !== 'bad').length + '/' + cams.length, issueCount: (() => { const nb = cams.filter(c => state(c) === 'bad').length, ns = cams.filter(c => state(c) === 'short').length; return (nb ? 'มีกล้องเสียใช้งานไม่ได้ จำนวน ' + nb + ' กล้อง' : '') + (nb && ns ? ' · ' : '') + (ns ? 'กล้องบันทึกขาดวัน จำนวน ' + ns + ' กล้อง' : ''); })(),
+      issues, hasIssues: issues.length > 0, months, weeks, totalCams: cams.filter(c => state(c) !== 'bad').length + '/' + cams.length, issueCount: (() => { const nb = cams.filter(c => state(c) === 'bad').length, ns = cams.filter(c => state(c) === 'short').length; return (nb ? 'มีกล้องเสียใช้งานไม่ได้ จำนวน ' + nb + ' กล้อง' : '') + (nb && ns ? ' · ' : '') + (ns ? 'กล้องบันทึกขาดวัน จำนวน ' + ns + ' กล้อง' : ''); })(),
       lastText: (() => { const real = checks.find(c => c.source !== 'excel');
         return real ? 'ตรวจล่าสุด ' + core.fmtDate(real.check_date) + ' โดย ' + real.checker : (lastAll ? 'ข้อมูลตั้งต้นจากไฟล์ Excel ' + core.fmtDate(lastAll.check_date) : 'ยังไม่มีผลตรวจ'); })(),
       legend: ['ok', 'short', 'bad', 'none'].map(k => ({ label: STY[k].label, bg: STY[k].bg, border: STY[k].border }))
@@ -7901,7 +7964,7 @@ class Component extends DCLogic {
         this.setState({ kpiRows: res.rows, kpiError: res.error, kpiLoaded: wantYear });
       });
     }
-    if (page === 'cctv' && !this._cctvLoadStarted) {
+    if ((page === 'cctv' || (page === 'pdf' && s.pdfModule === 'x_cctv')) && !this._cctvLoadStarted) {
       this._cctvLoadStarted = true;
       this.loadCctv();
     }
@@ -8265,7 +8328,7 @@ class Component extends DCLogic {
       isRecords: page === 'records',
       isRoster: page === 'roster',
       isCctv: page === 'cctv',
-      cctv: page === 'cctv' ? this.buildCctvAdmin() : { loading: false, ready: false, stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } },
+      cctv: page === 'cctv' ? this.buildCctvAdmin() : { loading: false, ready: false, stats: [], issues: [], tabs: [], panels: [], legend: [], week: { nvrs: [] }, months: [], weeks: [], imp: { show: false, rows: [], broken: [], hand: [] }, move: { show: false, canEdit: false } },
       roster: page === 'roster' ? this.buildRoster() : { loading: false, staffChips: [], cells: [], legend: [], metrics: [], form: null, editor: null, settings: {}, papers: [], progress: { show: false }, teamToday: null, importBox: null, conflicts: [], detail: false },
       isLinks: page === 'links',
       isAcc: page === 'acc',
@@ -8648,7 +8711,12 @@ class Component extends DCLogic {
       pdfModuleGroups: (() => {
         const chip = (id, label) => { const on = s.pdfModule === id;
           return { label, border: on ? 'var(--accent)' : 'var(--line)', bg: on ? 'var(--accent-soft)' : 'var(--bg-2)', fg: on ? 'var(--accent)' : 'var(--text)', weight: on ? '600' : '400',
-            pick: () => this.setState({ pdfModule: id }) }; };
+            pick: () => {
+              const patch = { pdfModule: id };
+              if (id === 'x_cctv' && ['today', 'yesterday', 'day'].includes(s.pdfPeriod)) patch.pdfPeriod = 'thisMonth';
+              if (id === 'x_cctv') patch.exportFilters = this.exportFiltersWithoutCctvRound();
+              this.setState(patch);
+            } }; };
         return [
           { label: 'ภาพรวม & ฟอร์มรายวัน', items: [chip('overview', 'ภาพรวมทั้งหมด')].concat(core.topLevelModules().map(m => chip(m.id, m.name))) },
           { label: 'ตรวจประจำเดือน', items: core.MODULES.filter(m => m.group).map(m => chip(m.id, m.name)) },
@@ -8694,21 +8762,22 @@ class Component extends DCLogic {
         fg: s.pdfPeriod === o.id ? 'var(--accent)' : 'var(--muted)',
         pick: () => this.setState({
           pdfPeriod: o.id,
-          pdfPeriodDay: o.id === 'day' && !s.pdfPeriodDay ? this.defaultPdfDay(s.pdfPeriodYear, s.pdfPeriodMonth) : s.pdfPeriodDay
+          pdfPeriodDay: o.id === 'day' && !s.pdfPeriodDay ? this.defaultPdfDay(s.pdfPeriodYear, s.pdfPeriodMonth) : s.pdfPeriodDay,
+          exportFilters: this.exportFiltersWithoutCctvRound()
         })
       })),
       pdfRangeMode: s.pdfPeriod === 'range',
       pdfMonthMode: s.pdfPeriod === 'month',
       pdfDayMode: s.pdfPeriod === 'day',
       pdfFrom: s.pdfFrom, pdfTo: s.pdfTo,
-      setPdfFrom: (e) => this.setState({ pdfFrom: e.target.value }),
-      setPdfTo: (e) => this.setState({ pdfTo: e.target.value }),
+      setPdfFrom: (e) => this.setState({ pdfFrom: e.target.value, exportFilters: this.exportFiltersWithoutCctvRound() }),
+      setPdfTo: (e) => this.setState({ pdfTo: e.target.value, exportFilters: this.exportFiltersWithoutCctvRound() }),
       pdfPeriodYearOptions: [s.pdfPeriodYear - 1, s.pdfPeriodYear, s.pdfPeriodYear + 1].map(y => ({ value: String(y), label: String(y + 543) })),
       pdfPeriodYear: s.pdfPeriodYear,
-      setPdfPeriodYear: (e) => { const y = parseInt(e.target.value, 10); this.setState({ pdfPeriodYear: y, pdfPeriodDay: this.defaultPdfDay(y, s.pdfPeriodMonth) }); },
+      setPdfPeriodYear: (e) => { const y = parseInt(e.target.value, 10); this.setState({ pdfPeriodYear: y, pdfPeriodDay: this.defaultPdfDay(y, s.pdfPeriodMonth), exportFilters: this.exportFiltersWithoutCctvRound() }); },
       pdfPeriodMonthOptions: core.thaiMonths.map((name, i) => ({ value: String(i), label: name })),
       pdfPeriodMonth: s.pdfPeriodMonth,
-      setPdfPeriodMonth: (e) => { const m = parseInt(e.target.value, 10); this.setState({ pdfPeriodMonth: m, pdfPeriodDay: this.defaultPdfDay(s.pdfPeriodYear, m) }); },
+      setPdfPeriodMonth: (e) => { const m = parseInt(e.target.value, 10); this.setState({ pdfPeriodMonth: m, pdfPeriodDay: this.defaultPdfDay(s.pdfPeriodYear, m), exportFilters: this.exportFiltersWithoutCctvRound() }); },
       pdfPeriodDayOptions: this.pdfDayOptions().map(d => ({ value: d, label: core.fmtDate(d) })),
       pdfPeriodDayEmpty: this.pdfDayOptions().length === 0,
       pdfPeriodDay: this.effectivePdfDay() || '',
