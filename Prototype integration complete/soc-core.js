@@ -1152,6 +1152,83 @@
     rosterSaveMonth: function (m) {
       return sb.from('roster_months').upsert(m, { onConflict: 'year,month' }).then(function (res) { return res.error ? res.error.message : ''; });
     },
+    /* 3-topic MS Forms <-> Email reconciliation shared across admins (lazy-loaded on page open) */
+    requestLoad: function () {
+      var isMissing = function (err) {
+        var msg = (err && (err.message || err.code || '')) + '';
+        return /PGRST205|42P01|does not exist|Could not find the table/i.test(msg);
+      };
+      var loadCases = function (offset, acc) {
+        return sb.from('request_cases')
+          .select('case_key,topic,form_id,completed_date,completed_month,completed_iso,completed_ms,status,has_bounce,email_count,form_data,steps,emails,updated_by,updated_at')
+          .order('completed_ms', { ascending: false })
+          .range(offset, offset + PAGE - 1)
+          .then(function (res) {
+            if (res.error) return { error: res.error, rows: acc };
+            var data = res.data || [];
+            var merged = acc.concat(data);
+            return data.length < PAGE ? { error: null, rows: merged } : loadCases(offset + PAGE, merged);
+          });
+      };
+      return Promise.all([
+        sb.from('request_rounds').select('id,round_month,round_date,note,saved_by,stats,case_keys,created_at').order('round_date', { ascending: true }).order('created_at', { ascending: true }),
+        loadCases(0, [])
+      ]).then(function (r) {
+        var err = r[0].error || r[1].error;
+        if (err && isMissing(err)) return { error: '', missingTable: true, rounds: [], cases: [] };
+        if (err) return { error: err.message || String(err), missingTable: false, rounds: [], cases: [] };
+        return { error: '', missingTable: false, rounds: r[0].data || [], cases: r[1].rows || [] };
+      });
+    },
+    requestSaveRound: function (opts) {
+      opts = opts || {};
+      var roundDate = String(opts.roundDate || isoDay(new Date())).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(roundDate)) return Promise.resolve({ error: 'วันที่รอบไม่ถูกต้อง' });
+      var roundMonth = roundDate.slice(0, 7);
+      var user = authState.session && authState.session.user;
+      var actor = (user && user.email) || '';
+      var stamp = nowIso();
+      var caseRows = (opts.cases || []).map(function (c) {
+        return {
+          case_key: c.case_key,
+          topic: c.topic,
+          form_id: String(c.form_id),
+          completed_date: c.completed_date || null,
+          completed_month: c.completed_month || '',
+          completed_iso: c.completed_iso || '',
+          completed_ms: Number.isFinite(c.completed_ms) ? c.completed_ms : null,
+          status: c.status || 'no_email',
+          has_bounce: !!c.has_bounce,
+          email_count: Number(c.email_count) || 0,
+          form_data: c.form_data || {},
+          steps: c.steps || [],
+          emails: c.emails || [],
+          updated_by: actor,
+          updated_at: stamp
+        };
+      });
+      var upsertBatch = function (i) {
+        if (i >= caseRows.length) return Promise.resolve('');
+        return sb.from('request_cases').upsert(caseRows.slice(i, i + 50), { onConflict: 'case_key' })
+          .then(function (res) { return res.error ? res.error.message : upsertBatch(i + 50); });
+      };
+      return upsertBatch(0).then(function (err) {
+        if (err) return { error: err };
+        return sb.from('request_rounds').insert({
+          round_month: roundMonth,
+          round_date: roundDate,
+          note: String(opts.note || '').slice(0, 200),
+          saved_by: actor,
+          stats: opts.stats || {},
+          case_keys: opts.caseKeys || []
+        }).select('*').single().then(function (res) {
+          return res.error ? { error: res.error.message } : { error: '', round: res.data };
+        });
+      });
+    },
+    requestDeleteRound: function (id) {
+      return sb.from('request_rounds').delete().eq('id', id).then(function (res) { return res.error ? res.error.message : ''; });
+    },
     msFormsHealth: function () {
       return sb.from('ms_forms_health').select('target_form,checked_at,ok,detail')
         .then(function (res) { return res.error ? [] : (res.data || []); });
