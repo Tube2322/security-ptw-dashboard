@@ -24,6 +24,12 @@
     return new Date(ms + BKK_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ');
   }
 
+  function fmtThaiMonth(ym) {
+    const m = /^(\d{4})-(\d{2})/.exec(String(ym || ''));
+    if (!m) return String(ym || '-');
+    return TH_MONTHS[Number(m[2]) - 1] + ' ' + (Number(m[1]) + 543);
+  }
+
   function fmtThaiDateTime(isoStr) {
     if (!isoStr) return '';
     const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(isoStr));
@@ -939,6 +945,53 @@
       sumRows, [42, 18, 16, 12, 13, 20, 12, 16, 12]);
     styleSheet(sumWs, 9, [1], 'รายงานเปรียบเทียบคำขอ MS Forms กับอีเมลอนุมัติ (3 หัวข้อ)' + (inWindowOnly ? ' · เฉพาะช่วงที่มีอีเมล' : ''));
 
+    /* Monthly breakdown of matched pairs inside summary sheet */
+    const matchedCases = cases.filter(c => c.emailCount > 0);
+    const mMap = {};
+    matchedCases.forEach(c => {
+      const ym = (c.completedDate || '').slice(0, 7) || 'ไม่ระบุ';
+      if (!mMap[ym]) mMap[ym] = [];
+      mMap[ym].push(c);
+    });
+    const mKeys = Object.keys(mMap).sort();
+    if (mKeys.length) {
+      sumWs.addRow([]);
+      const secRow = sumWs.addRow(['สรุปรายเดือน (เฉพาะคำขอที่มีอีเมลคู่ครบ)']);
+      sumWs.mergeCells(secRow.number, 1, secRow.number, 9);
+      secRow.font = { name: FONT, bold: true, size: 12 };
+      secRow.height = 22;
+      const mHdr = sumWs.addRow(['ช่วงเดือน', 'จองที่จอดรถ (คู่/เมล)', 'Access Control (คู่/เมล)', 'ขอข้อมูล CCTV (คู่/เมล)', 'รวมมีคู่ (เคส)', 'รวมอีเมล (ฉบับ)', 'อนุมัติแล้ว', 'รออนุมัติ / ส่งเมลแล้ว', 'ไม่อนุมัติ']);
+      mHdr.height = 26;
+      for (let col = 1; col <= 9; col++) {
+        const cell = mHdr.getCell(col);
+        cell.font = { name: FONT, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F6F5E' } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      }
+      const addMonthlyRow = (label, list, bold) => {
+        const pairStr = (tid) => {
+          const sub = list.filter(c => c.topic === tid);
+          return sub.length ? (sub.length + ' เคส / ' + sub.reduce((s, c) => s + c.emailCount, 0) + ' เมล') : '0';
+        };
+        const emSum = list.reduce((s, c) => s + c.emailCount, 0);
+        const r = sumWs.addRow([
+          label, pairStr('parking'), pairStr('acc'), pairStr('cctv'), list.length, emSum,
+          list.filter(c => c.status === 'approved').length,
+          list.filter(c => c.status === 'pending' || c.status === 'notified').length,
+          list.filter(c => c.status === 'rejected').length
+        ]);
+        r.height = 20;
+        for (let col = 1; col <= 9; col++) {
+          const cell = r.getCell(col);
+          cell.border = { top: GRID, left: GRID, bottom: GRID, right: GRID };
+          cell.font = { name: FONT, size: 10, bold: !!bold };
+          cell.alignment = { horizontal: col === 1 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+        }
+      };
+      mKeys.forEach(ym => addMonthlyRow(fmtThaiMonth(ym), mMap[ym], false));
+      addMonthlyRow('รวมที่มีข้อมูลคู่ครบ', matchedCases, true);
+    }
+
     /* 2..4 Per-topic comparison sheets */
     const paintStatusCol = (ws, list, stCol) => {
       list.forEach((c, i) => {
@@ -1005,7 +1058,7 @@
 
   const api = {
     TOPICS, TOPIC_MAP, STATUS_TH,
-    fmtThaiDateTime, parseFormTimestamp, normKey,
+    fmtThaiMonth, fmtThaiDateTime, parseFormTimestamp, normKey,
     decodeRfc2047, parseEmlBytes, unzipEntries, unzipEmlEntries, readXlsxRows,
     detectFormTopic, parseFormRows, classifyEmail,
     reconcileRequests, buildComparisonWorkbook, formatStepsSummary

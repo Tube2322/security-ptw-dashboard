@@ -33,7 +33,7 @@
 <script src="./soc-cctv.js?v=20261206a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
-<script src="./soc-requests.js?v=20261212a"></script>
+<script src="./soc-requests.js?v=20261212b"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2575,6 +2575,9 @@
                           <span style="padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: {{ ch.fg }};">{{ ch.label }}</span>
                         </sc-for>
                       </div>
+                      <sc-if value="{{ tc.hasMonthText }}" hint-placeholder-val="{{ false }}">
+                        <div style="font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere;">{{ tc.monthText }}</div>
+                      </sc-if>
                     </button>
                   </sc-for>
                 </div>
@@ -2593,6 +2596,13 @@
 
                 <sc-if value="{{ req.isCasesView }}" hint-placeholder-val="{{ true }}">
                   <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <sc-if value="{{ req.hasMonths }}" hint-placeholder-val="{{ false }}">
+                      <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                        <sc-for list="{{ req.monthFilters }}" as="mf" hint-placeholder-count="4">
+                          <button onClick="{{ mf.pick }}" style="display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 11px; border-radius: 9px; border: 1px solid {{ mf.border }}; background: {{ mf.bg }}; color: {{ mf.fg }}; cursor: pointer; font-size: 12.5px; font-weight: 500;">{{ mf.label }}<b style="font-family: 'IBM Plex Mono', monospace;">{{ mf.count }}</b></button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
                     <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                       <sc-for list="{{ req.statusFilters }}" as="sf" hint-placeholder-count="5">
                         <button onClick="{{ sf.pick }}" style="display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid {{ sf.border }}; background: {{ sf.bg }}; color: var(--text); cursor: pointer; font-size: 12.5px;">
@@ -3237,7 +3247,7 @@ class Component extends DCLogic {
        flips off (see setCompareToggle) means every branch below only has to check g === 'day'
        and compareOn together, never a fourth state. */
     compareOn: true,
-    reqBusy: false, reqBusyText: '', reqTopic: 'all', reqStatus: 'all', reqView: 'cases',
+    reqBusy: false, reqBusyText: '', reqTopic: 'all', reqStatus: 'matched', reqMonth: 'all', reqView: 'cases',
     reqWindowOnly: true, reqSearch: '', reqPage: 0, reqOpenId: '', reqOpenBodies: {},
     reqForms: [], reqEmails: [], reqData: null, reqCacheLoaded: false,
     reqDropOpen: false, reqDropLoading: false, reqDropError: '', reqDropFiles: [],
@@ -7981,7 +7991,7 @@ class Component extends DCLogic {
       openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
       topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '',
       toggleWindow: () => {}, search: s.reqSearch || '', setSearch: () => {},
-      isCasesView: true, isAuditView: false, statusFilters: [], casesEmpty: true, cases: [],
+      isCasesView: true, isAuditView: false, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: true, cases: [],
       hasPager: false, pageInfo: '', noPrev: true, noNext: true, prevPage: () => {}, nextPage: () => {},
       auditEmpty: true, auditEmails: []
     };
@@ -7991,22 +8001,59 @@ class Component extends DCLogic {
     const winTxt = range ? (rq.fmtThaiDateTime(range.from.slice(0, 10)) + ' – ' + rq.fmtThaiDateTime(range.to.slice(0, 10))) : '';
     const metaText = 'MS Forms: ' + data.cases.length + ' คำขอ · อีเมลทั้งหมด: ' + data.totalUniqueEmails + ' ฉบับ'
       + (range ? (' · ช่วงอีเมล: ' + rq.fmtThaiDateTime(range.from) + ' ถึง ' + rq.fmtThaiDateTime(range.to)) : '')
-      + ' · คัดแยกออก ' + data.otherEmails.length + ' ฉบับ · Flow Error ' + data.flowErrors.length + ' ฉบับ';
+      + ' · คัดแยกออก ' + data.otherEmails.length + ' ฉบับ · Flow Error ' + data.flowErrors.length + ' ฉบับ'
+      + ' · 💾 แคชในเบราว์เซอร์ (IndexedDB)';
 
     const winFiltered = s.reqWindowOnly && range
       ? data.cases.filter(c => c.inEmailWindow || c.emailCount > 0)
       : data.cases;
 
+    const stPick = s.reqStatus || 'matched';
+    const matchSt = (c, st) => st === 'all' ? true
+      : st === 'matched' ? c.emailCount > 0
+      : st === 'pending' ? (c.status === 'pending' || c.status === 'notified')
+      : c.status === st;
+
+    const monthScope = winFiltered.filter(c => matchSt(c, stPick));
+    const allMatched = winFiltered.filter(c => c.emailCount > 0);
+    const mKeys = [...new Set(monthScope.map(c => (c.completedDate || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+    const mPick = mKeys.includes(s.reqMonth) ? s.reqMonth : 'all';
+    const monthFilters = [
+      { id: 'all', label: stPick === 'matched' ? 'ทุกเดือนที่มีคู่ครบ' : 'ทุกเดือน', count: monthScope.length }
+    ].concat(mKeys.map(ym => ({
+      id: ym, label: rq.fmtThaiMonth(ym),
+      count: monthScope.filter(c => (c.completedDate || '').slice(0, 7) === ym).length
+    }))).map(m => {
+      const active = mPick === m.id;
+      return {
+        label: m.label, count: m.count,
+        border: active ? 'var(--accent-line)' : 'var(--line)',
+        bg: active ? 'var(--accent-soft)' : 'var(--panel)',
+        fg: active ? 'var(--accent)' : 'var(--text)',
+        pick: () => this.setState({ reqMonth: m.id, reqPage: 0 })
+      };
+    });
+
+    const cardCases = mPick === 'all' ? winFiltered : winFiltered.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
     const topicCards = rq.TOPICS.map(t => {
-      const list = winFiltered.filter(c => c.topic === t.id);
-      const matched = list.filter(c => c.emailCount > 0).length;
+      const list = cardCases.filter(c => c.topic === t.id);
+      const matchedList = list.filter(c => c.emailCount > 0);
+      const matched = matchedList.length;
+      const emailSum = matchedList.reduce((acc, c) => acc + c.emailCount, 0);
       const app = list.filter(c => c.status === 'approved').length;
       const pen = list.filter(c => c.status === 'pending' || c.status === 'notified').length;
       const rej = list.filter(c => c.status === 'rejected').length;
       const active = s.reqTopic === t.id;
+      const tmKeys = [...new Set(allMatched.filter(c => c.topic === t.id).map(c => (c.completedDate || '').slice(0, 7)).filter(Boolean))].sort();
+      const monthParts = tmKeys.map(ym => {
+        const cnt = allMatched.filter(c => c.topic === t.id && (c.completedDate || '').slice(0, 7) === ym).length;
+        return rq.fmtThaiMonth(ym) + ' (' + cnt + ')';
+      });
       return {
-        id: t.id, code: t.code, title: t.label, total: list.length, matched,
-        subText: 'จับคู่เมล ' + matched + '/' + list.length + ' คำขอ',
+        id: t.id, code: t.code, title: t.label, total: matched, matched,
+        subText: 'มีข้อมูลคู่ (' + emailSum + ' อีเมล)' + (list.length > matched ? (' · ฟอร์ม ' + list.length) : ''),
+        hasMonthText: monthParts.length > 0,
+        monthText: monthParts.length ? ('แบ่งตามเดือน: ' + monthParts.join(' · ')) : '',
         border: active ? ('1.5px solid ' + t.color) : '1px solid var(--line)',
         bg: active ? ('color-mix(in srgb, ' + t.color + ' 9%, var(--panel))') : 'var(--panel)',
         accent: t.color,
@@ -8026,7 +8073,7 @@ class Component extends DCLogic {
 
     const view = s.reqView === 'audit' ? 'audit' : 'cases';
     const viewTabs = [
-      { id: 'cases', label: 'รายการคำขอ ↔ อีเมล (' + winFiltered.length + ')' },
+      { id: 'cases', label: 'มีข้อมูลคู่ครบ (' + allMatched.length + ')' },
       { id: 'audit', label: 'อีเมลที่คัดแยก / Error (' + auditAll.length + ')' }
     ].map(v => {
       const active = view === v.id;
@@ -8040,28 +8087,25 @@ class Component extends DCLogic {
     });
 
     const q = String(s.reqSearch || '').trim().toLowerCase();
-    const byTopic = s.reqTopic === 'all' ? winFiltered : winFiltered.filter(c => c.topic === s.reqTopic);
+    const byTopic = s.reqTopic === 'all' ? cardCases : cardCases.filter(c => c.topic === s.reqTopic);
     const byQuery = q ? byTopic.filter(c => {
       const hay = [c.id, c.reqName, c.reqEmail, c.visitor, c.plate, c.doors, c.location, c.purpose, c.details, c.reason, c.dept, c.lastEmailSubj, c.rejectNote]
         .filter(Boolean).join(' ').toLowerCase();
       return hay.includes(q);
     }) : byTopic;
 
-    const countOf = (st) => st === 'all' ? byQuery.length
-      : st === 'matched' ? byQuery.filter(c => c.emailCount > 0).length
-      : byQuery.filter(c => c.status === st).length;
+    const countOf = (st) => byQuery.filter(c => matchSt(c, st)).length;
 
     const stFilterDefs = [
-      { id: 'all', label: 'ทั้งหมด', dot: 'var(--accent)' },
-      { id: 'matched', label: 'มีอีเมลคู่', dot: '#2b6cb0' },
+      { id: 'matched', label: 'มีอีเมลคู่ครบ', dot: '#2b6cb0' },
+      { id: 'all', label: 'ทั้งหมดในฟอร์ม', dot: 'var(--accent)' },
       { id: 'approved', label: 'อนุมัติแล้ว', dot: 'var(--ok)' },
       { id: 'pending', label: 'รออนุมัติ / รอผล', dot: 'var(--warn)' },
       { id: 'rejected', label: 'ไม่อนุมัติ', dot: 'var(--danger)' },
       { id: 'no_email', label: 'ไม่มีอีเมลคู่', dot: 'var(--dim)' }
     ];
-    const stPick = s.reqStatus || 'all';
     const statusFilters = stFilterDefs.map(f => {
-      const cnt = f.id === 'pending' ? (countOf('pending') + countOf('notified')) : countOf(f.id);
+      const cnt = countOf(f.id);
       const active = stPick === f.id;
       return {
         label: f.label, count: cnt, dot: f.dot,
@@ -8071,10 +8115,7 @@ class Component extends DCLogic {
       };
     });
 
-    const filteredCases = stPick === 'all' ? byQuery
-      : stPick === 'matched' ? byQuery.filter(c => c.emailCount > 0)
-      : stPick === 'pending' ? byQuery.filter(c => c.status === 'pending' || c.status === 'notified')
-      : byQuery.filter(c => c.status === stPick);
+    const filteredCases = byQuery.filter(c => matchSt(c, stPick));
 
     const PAGE_SIZE = 25;
     const totalPages = Math.max(1, Math.ceil(filteredCases.length / PAGE_SIZE));
@@ -8195,6 +8236,8 @@ class Component extends DCLogic {
       setSearch: (e) => this.setState({ reqSearch: e.target.value, reqPage: 0 }),
       isCasesView: view === 'cases',
       isAuditView: view === 'audit',
+      hasMonths: monthFilters.length > 1,
+      monthFilters,
       statusFilters,
       casesEmpty: filteredCases.length === 0,
       cases,
@@ -9028,7 +9071,7 @@ class Component extends DCLogic {
       isRepairs: page === 'repairs',
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
-      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
+      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
       isKpi: page === 'kpi',
