@@ -2583,8 +2583,8 @@
                 </div>
 
                 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-                  <div style="display: inline-flex; padding: 4px; border-radius: 11px; background: var(--panel); border: 1px solid var(--line); gap: 4px;">
-                    <sc-for list="{{ req.viewTabs }}" as="vt" hint-placeholder-count="2">
+                  <div style="display: inline-flex; flex-wrap: wrap; padding: 4px; border-radius: 11px; background: var(--panel); border: 1px solid var(--line); gap: 4px;">
+                    <sc-for list="{{ req.viewTabs }}" as="vt" hint-placeholder-count="4">
                       <button onClick="{{ vt.pick }}" style="min-height: 34px; padding: 0 13px; border-radius: 8px; border: none; background: {{ vt.bg }}; color: {{ vt.fg }}; box-shadow: {{ vt.shadow }}; cursor: pointer; font-size: 13px; font-weight: 500;">{{ vt.label }}</button>
                     </sc-for>
                   </div>
@@ -2596,6 +2596,13 @@
 
                 <sc-if value="{{ req.isCasesView }}" hint-placeholder-val="{{ true }}">
                   <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); border-left: 4px solid {{ req.topicBanner.color }}; background: color-mix(in srgb, {{ req.topicBanner.color }} 7%, var(--panel));">
+                      <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                        <span style="padding: 2px 8px; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 700; background: color-mix(in srgb, {{ req.topicBanner.color }} 18%, transparent); color: {{ req.topicBanner.color }};">{{ req.topicBanner.code }}</span>
+                        <span style="font-size: 14px; font-weight: 700; overflow-wrap: anywhere;">{{ req.topicBanner.title }}</span>
+                      </div>
+                      <span style="font-size: 12.5px; color: var(--muted);">{{ req.topicBanner.sub }}</span>
+                    </div>
                     <sc-if value="{{ req.hasMonths }}" hint-placeholder-val="{{ false }}">
                       <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                         <sc-for list="{{ req.monthFilters }}" as="mf" hint-placeholder-count="4">
@@ -3247,7 +3254,7 @@ class Component extends DCLogic {
        flips off (see setCompareToggle) means every branch below only has to check g === 'day'
        and compareOn together, never a fourth state. */
     compareOn: true,
-    reqBusy: false, reqBusyText: '', reqTopic: 'all', reqStatus: 'matched', reqMonth: 'all', reqView: 'cases',
+    reqBusy: false, reqBusyText: '', reqTopic: 'parking', reqStatus: 'matched', reqMonth: 'all', reqView: 'cases',
     reqWindowOnly: true, reqSearch: '', reqPage: 0, reqOpenId: '', reqOpenBodies: {},
     reqForms: [], reqEmails: [], reqData: null, reqCacheLoaded: false,
     reqDropOpen: false, reqDropLoading: false, reqDropError: '', reqDropFiles: [],
@@ -7991,7 +7998,7 @@ class Component extends DCLogic {
       openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
       topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '',
       toggleWindow: () => {}, search: s.reqSearch || '', setSearch: () => {},
-      isCasesView: true, isAuditView: false, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: true, cases: [],
+      isCasesView: true, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: true, cases: [],
       hasPager: false, pageInfo: '', noPrev: true, noNext: true, prevPage: () => {}, nextPage: () => {},
       auditEmpty: true, auditEmails: []
     };
@@ -8014,12 +8021,16 @@ class Component extends DCLogic {
       : st === 'pending' ? (c.status === 'pending' || c.status === 'notified')
       : c.status === st;
 
-    const monthScope = winFiltered.filter(c => matchSt(c, stPick));
+    const activeTopicId = rq.TOPIC_MAP[s.reqTopic] ? s.reqTopic : 'parking';
+    const activeTopicObj = rq.TOPIC_MAP[activeTopicId] || rq.TOPICS[0];
     const allMatched = winFiltered.filter(c => c.emailCount > 0);
+
+    const activeTopicCases = winFiltered.filter(c => c.topic === activeTopicId);
+    const monthScope = activeTopicCases.filter(c => matchSt(c, stPick));
     const mKeys = [...new Set(monthScope.map(c => (c.completedDate || '').slice(0, 7)).filter(Boolean))].sort().reverse();
     const mPick = mKeys.includes(s.reqMonth) ? s.reqMonth : 'all';
     const monthFilters = [
-      { id: 'all', label: stPick === 'matched' ? 'ทุกเดือนที่มีคู่ครบ' : 'ทุกเดือน', count: monthScope.length }
+      { id: 'all', label: 'ทุกเดือน (' + activeTopicObj.label + ')', count: monthScope.length }
     ].concat(mKeys.map(ym => ({
       id: ym, label: rq.fmtThaiMonth(ym),
       count: monthScope.filter(c => (c.completedDate || '').slice(0, 7) === ym).length
@@ -8035,59 +8046,73 @@ class Component extends DCLogic {
     });
 
     const cardCases = mPick === 'all' ? winFiltered : winFiltered.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
-    const topicCards = rq.TOPICS.map(t => {
-      const list = cardCases.filter(c => c.topic === t.id);
+    const view = s.reqView === 'audit' ? 'audit' : 'cases';
+    const topicCards = rq.TOPICS.map((t, idx) => {
+      const allTopicMatched = allMatched.filter(c => c.topic === t.id);
+      const active = view === 'cases' && activeTopicId === t.id;
+      const list = active ? (mPick === 'all' ? winFiltered.filter(c => c.topic === t.id) : cardCases.filter(c => c.topic === t.id)) : winFiltered.filter(c => c.topic === t.id);
       const matchedList = list.filter(c => c.emailCount > 0);
       const matched = matchedList.length;
       const emailSum = matchedList.reduce((acc, c) => acc + c.emailCount, 0);
       const app = list.filter(c => c.status === 'approved').length;
       const pen = list.filter(c => c.status === 'pending' || c.status === 'notified').length;
       const rej = list.filter(c => c.status === 'rejected').length;
-      const active = s.reqTopic === t.id;
-      const tmKeys = [...new Set(allMatched.filter(c => c.topic === t.id).map(c => (c.completedDate || '').slice(0, 7)).filter(Boolean))].sort();
+      const tmKeys = [...new Set(allTopicMatched.map(c => (c.completedDate || '').slice(0, 7)).filter(Boolean))].sort();
       const monthParts = tmKeys.map(ym => {
-        const cnt = allMatched.filter(c => c.topic === t.id && (c.completedDate || '').slice(0, 7) === ym).length;
+        const cnt = allTopicMatched.filter(c => (c.completedDate || '').slice(0, 7) === ym).length;
         return rq.fmtThaiMonth(ym) + ' (' + cnt + ')';
       });
       return {
-        id: t.id, code: t.code, title: t.label, total: matched, matched,
+        id: t.id, code: (idx + 1) + '. ' + t.code, title: t.label, total: matched, matched,
         subText: 'มีข้อมูลคู่ (' + emailSum + ' อีเมล)' + (list.length > matched ? (' · ฟอร์ม ' + list.length) : ''),
         hasMonthText: monthParts.length > 0,
         monthText: monthParts.length ? ('แบ่งตามเดือน: ' + monthParts.join(' · ')) : '',
-        border: active ? ('1.5px solid ' + t.color) : '1px solid var(--line)',
-        bg: active ? ('color-mix(in srgb, ' + t.color + ' 9%, var(--panel))') : 'var(--panel)',
+        border: active ? ('2px solid ' + t.color) : '1px solid var(--line)',
+        bg: active ? ('color-mix(in srgb, ' + t.color + ' 10%, var(--panel))') : 'var(--panel)',
         accent: t.color,
         chips: [
           { label: '✓ อนุมัติ ' + app, fg: 'var(--ok)' },
           { label: '⏳ รอผล ' + pen, fg: 'var(--warn)' },
           { label: '✕ ไม่อนุมัติ ' + rej, fg: 'var(--danger)' }
         ],
-        pick: () => this.setState({ reqTopic: active ? 'all' : t.id, reqPage: 0 })
+        pick: () => this.setState({ reqTopic: t.id, reqView: 'cases', reqMonth: 'all', reqPage: 0 })
       };
     });
 
     const auditAll = []
       .concat(data.unmatchedTopicEmails.map(e => ({ badge: 'ยังไม่จับคู่ (' + (rq.TOPIC_MAP[e.topic] ? rq.TOPIC_MAP[e.topic].code : e.topic) + ')', fg: 'var(--danger)', e })))
-      .concat(data.flowErrors.map(e => ({ badge: '⚠ Flow Error', fg: 'var(--warn)', e })))
-      .concat(data.otherEmails.map(e => ({ badge: 'คัดออก (เมลทั่วไป)', fg: 'var(--muted)', e })));
+      .concat(data.flowErrors.map(e => ({ badge: '⚠ Flow Error (ระบบอัตโนมัติ)', fg: 'var(--warn)', e })))
+      .concat(data.otherEmails.map(e => ({ badge: 'คัดออก (เมลทั่วไปนอก 3 หัวข้อ)', fg: 'var(--muted)', e })));
 
-    const view = s.reqView === 'audit' ? 'audit' : 'cases';
-    const viewTabs = [
-      { id: 'cases', label: 'มีข้อมูลคู่ครบ (' + allMatched.length + ')' },
-      { id: 'audit', label: 'อีเมลที่คัดแยก / Error (' + auditAll.length + ')' }
-    ].map(v => {
-      const active = view === v.id;
+    const viewTabs = rq.TOPICS.map((t, idx) => {
+      const cnt = allMatched.filter(c => c.topic === t.id).length;
+      const active = view === 'cases' && activeTopicId === t.id;
       return {
-        label: v.label,
-        bg: active ? 'var(--accent)' : 'transparent',
+        label: (idx + 1) + '. ' + t.label + ' (' + cnt + ')',
+        bg: active ? t.color : 'transparent',
         fg: active ? '#fff' : 'var(--muted)',
         shadow: active ? 'var(--shadow-sm)' : 'none',
-        pick: () => this.setState({ reqView: v.id })
+        pick: () => this.setState({ reqTopic: t.id, reqView: 'cases', reqMonth: 'all', reqPage: 0 })
       };
-    });
+    }).concat([{
+      label: 'อีเมลคัดแยก / Error (' + auditAll.length + ')',
+      bg: view === 'audit' ? 'var(--accent)' : 'transparent',
+      fg: view === 'audit' ? '#fff' : 'var(--muted)',
+      shadow: view === 'audit' ? 'var(--shadow-sm)' : 'none',
+      pick: () => this.setState({ reqView: 'audit' })
+    }]);
+
+    const activeIdx = rq.TOPICS.findIndex(t => t.id === activeTopicId);
+    const activeMatchedRows = (mPick === 'all' ? activeTopicCases : activeTopicCases.filter(c => (c.completedDate || '').slice(0, 7) === mPick)).filter(c => c.emailCount > 0);
+    const topicBanner = {
+      code: (activeIdx + 1) + '. ' + activeTopicObj.code,
+      title: activeTopicObj.fullLabel,
+      color: activeTopicObj.color,
+      sub: 'แยกเฉพาะหมวดนี้ (ไม่ปนหัวข้ออื่น) · ' + activeMatchedRows.length + ' เคสที่มีข้อมูลคู่ (' + activeMatchedRows.reduce((acc, c) => acc + c.emailCount, 0) + ' อีเมล)'
+    };
 
     const q = String(s.reqSearch || '').trim().toLowerCase();
-    const byTopic = s.reqTopic === 'all' ? cardCases : cardCases.filter(c => c.topic === s.reqTopic);
+    const byTopic = mPick === 'all' ? activeTopicCases : activeTopicCases.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
     const byQuery = q ? byTopic.filter(c => {
       const hay = [c.id, c.reqName, c.reqEmail, c.visitor, c.plate, c.doors, c.location, c.purpose, c.details, c.reason, c.dept, c.lastEmailSubj, c.rejectNote]
         .filter(Boolean).join(' ').toLowerCase();
@@ -8236,6 +8261,7 @@ class Component extends DCLogic {
       setSearch: (e) => this.setState({ reqSearch: e.target.value, reqPage: 0 }),
       isCasesView: view === 'cases',
       isAuditView: view === 'audit',
+      topicBanner,
       hasMonths: monthFilters.length > 1,
       monthFilters,
       statusFilters,
@@ -9071,7 +9097,7 @@ class Component extends DCLogic {
       isRepairs: page === 'repairs',
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
-      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
+      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
       isKpi: page === 'kpi',
