@@ -917,13 +917,19 @@
       ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: cols } };
       ws.eachRow((row, r) => {
         if (r <= 2) return;
-        row.height = 20;
+        let maxLines = 1;
         for (let c = 1; c <= cols; c++) {
           const cell = row.getCell(c);
+          const colW = Math.max(8, (ws.getColumn(c).width || 14) - 2);
+          const txt = cell.value == null ? '' : String(cell.value);
+          const lines = txt.split(/\r?\n/).reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / colW)), 0);
+          if (lines > maxLines) maxLines = lines;
           cell.border = { top: GRID, left: GRID, bottom: GRID, right: GRID };
+          if (r % 2 === 0) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF7FAF9' } };
           cell.font = Object.assign({ name: FONT, size: 10 }, cell.font || {}, { name: FONT, size: 10 });
           cell.alignment = { vertical: 'middle', horizontal: leftCols.includes(c) ? 'left' : 'center', wrapText: true };
         }
+        row.height = Math.max(22, Math.min(96, maxLines * 15 + 6));
       });
       ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
     };
