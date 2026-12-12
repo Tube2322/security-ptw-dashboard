@@ -7906,9 +7906,10 @@ class Component extends DCLogic {
       for (let i = 0; i < picks.length; i++) {
         const p = picks[i];
         this.setState({ reqBusyText: 'กำลังโหลดจาก SOC Drop: ' + p.name + ' (' + (i + 1) + '/' + picks.length + ')…' });
-        const tok = await this.core().dropTeamApi('download-url', { pathname: p.pathname });
-        if (tok.error || !tok.url) throw new Error(tok.error || 'download-url failed');
-        const resp = await fetch(tok.url);
+        const tok = await this.core().dropTeamApi('download-url', { pathname: p.pathname, filename: p.name });
+        const dlUrl = tok && (tok.downloadUrl || tok.directUrl || tok.url);
+        if ((tok && tok.error) || !dlUrl) throw new Error((tok && tok.error) || 'download-url failed');
+        const resp = await fetch(dlUrl);
         if (!resp.ok) throw new Error('HTTP ' + resp.status + ' while downloading ' + p.name);
         entries.push({ name: p.name, bytes: new Uint8Array(await resp.arrayBuffer()) });
       }
