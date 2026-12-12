@@ -1033,6 +1033,16 @@
           .then(function (res) { return res.json().catch(function () { return { ok: false, error: 'HTTP ' + res.status }; }); });
       }).catch(function (e) { return { ok: false, error: (e && e.message) || 'เชื่อมต่อไม่ได้' }; });
     },
+    /* api/drop.js for TEAM room (lists/downloads files for the 3-topic Form <-> Email reconciler) */
+    dropTeamApi: function (action, extra) {
+      return sb.auth.getSession().then(function (r) {
+        var token = r && r.data && r.data.session && r.data.session.access_token;
+        if (!token) return { error: 'ต้องเข้าสู่ระบบใหม่' };
+        return fetch('/api/drop', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify(Object.assign({ action: action, room: 'TEAM' }, extra || {})) })
+          .then(function (res) { return res.json().catch(function () { return { error: 'HTTP ' + res.status }; }); });
+      }).catch(function (e) { return { error: (e && e.message) || 'เชื่อมต่อไม่ได้' }; });
+    },
     /* stamps one step into times and records who did it; returns '' or the error text */
     repairJobStep: function (job, status, step, extra) {
       return sb.auth.getUser().then(function (u) {

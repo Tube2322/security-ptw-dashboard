@@ -21,7 +21,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <script src="./vendor/supabase.min.js"></script>
 <script src="./soc-config.js"></script>
-<script src="./soc-core.js?v=20261206b"></script>
+<script src="./soc-core.js?v=20261212a"></script>
 <script src="./kpi-core.js?v=20260920a"></script>
 <script src="./vendor/html2canvas.min.js"></script>
 <script src="./vendor/jspdf.umd.min.js"></script>
@@ -33,6 +33,7 @@
 <script src="./soc-cctv.js?v=20261206a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
+<script src="./soc-requests.js?v=20261212a"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2494,6 +2495,218 @@
           </div>
         </sc-if>
 
+        <!-- ===== REQMATCH (สรุปคำขอ 3 หัวข้อ ↔ อีเมล) ===== -->
+        <sc-if value="{{ isReqMatch }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 15px; min-width: 0;">
+            <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; display: flex; flex-direction: column; gap: 12px; min-width: 0;">
+              <div style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px;">
+                <div style="min-width: 240px; flex: 1;">
+                  <div style="font-size: 16px; font-weight: 700;">เปรียบเทียบ MS Forms (3 หัวข้อ) คู่กับอีเมลอนุมัติ</div>
+                  <div style="font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.5;">นำเข้าไฟล์ .xlsx (จองที่จอดรถ / Access Control / ขอข้อมูล CCTV) พร้อมไฟล์อีเมล .zip หรือ .eml — ระบบจะคัดเมลทั่วไปออก จับคู่คำขอ↔อีเมลทุกฉบับให้อัตโนมัติ</div>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                  <label style="display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">⬆ เพิ่มไฟล์ (.xlsx / .zip / .eml)
+                    <input type="file" multiple accept=".xlsx,.zip,.eml" onChange="{{ req.pickFiles }}" style="display: none;">
+                  </label>
+                  <button onClick="{{ req.openDrop }}" disabled="{{ req.busy }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 500;">📦 ดึงจาก SOC Drop</button>
+                  <sc-if value="{{ req.canExport }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ req.exportExcel }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500;">⬇ ส่งออก Excel เปรียบเทียบ</button>
+                  </sc-if>
+                  <sc-if value="{{ req.hasData }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ req.clearData }}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(232,115,95,0.35); background: rgba(232,115,95,0.08); color: var(--danger); cursor: pointer; font-size: 12.5px;">ล้างข้อมูล</button>
+                  </sc-if>
+                </div>
+              </div>
+              <sc-if value="{{ req.busy }}" hint-placeholder-val="{{ false }}">
+                <div style="padding: 10px 14px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); font-size: 13px; font-weight: 500;">{{ req.busyText }}</div>
+              </sc-if>
+              <sc-if value="{{ req.hasData }}" hint-placeholder-val="{{ false }}">
+                <div style="font-size: 12.5px; color: var(--muted); padding: 8px 12px; border-radius: 10px; background: var(--panel-2);">{{ req.metaText }}</div>
+              </sc-if>
+            </section>
+
+            <sc-if value="{{ req.drop.show }}" hint-placeholder-val="{{ false }}">
+              <section style="border: 1px solid var(--accent-line); border-radius: 16px; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                  <b style="font-size: 14px;">📦 ไฟล์ในห้องทีม SOC Drop (TEAM)</b>
+                  <button onClick="{{ req.drop.close }}" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer;">×</button>
+                </div>
+                <sc-if value="{{ req.drop.loading }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--muted);">กำลังเช็กรายการไฟล์ในห้องทีม…</div></sc-if>
+                <sc-if value="{{ req.drop.error }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--danger);">{{ req.drop.error }}</div></sc-if>
+                <sc-if value="{{ req.drop.empty }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--muted);">ไม่พบไฟล์ .xlsx / .zip / .eml ในห้องทีม SOC Drop</div></sc-if>
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                  <sc-for list="{{ req.drop.files }}" as="df" hint-placeholder-count="4">
+                    <label style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; font-size: 13px;">
+                      <input type="checkbox" checked="{{ df.checked }}" onChange="{{ df.toggle }}" style="width: 17px; height: 17px; flex: none;">
+                      <span style="flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500;">{{ df.name }}</span>
+                      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--muted); white-space: nowrap;">{{ df.sizeText }}</span>
+                    </label>
+                  </sc-for>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                  <button onClick="{{ req.drop.close }}" style="min-height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px;">ปิด</button>
+                  <button onClick="{{ req.drop.pull }}" disabled="{{ req.drop.noPull }}" style="min-height: 38px; padding: 0 16px; border-radius: 9px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">{{ req.drop.pullLabel }}</button>
+                </div>
+              </section>
+            </sc-if>
+
+            <sc-if value="{{ req.noData }}" hint-placeholder-val="{{ true }}">
+              <div style="padding: 44px 20px; border-radius: 16px; border: 1px dashed var(--line-2); text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 10px;">
+                <div style="font-size: 15px; font-weight: 600; color: var(--text);">ยังไม่มีข้อมูลคำขอและอีเมล</div>
+                <div style="font-size: 13px; max-width: 520px; line-height: 1.6;">กด <b>📦 ดึงจาก SOC Drop</b> เพื่อนำเข้าไฟล์ .xlsx และ .zip จากห้องทีม หรือเลือกอัปโหลดไฟล์จากเครื่อง ระบบจะจำข้อมูลไว้ในเครื่องให้อัตโนมัติ</div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ req.hasData }}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px;">
+                  <sc-for list="{{ req.topicCards }}" as="tc" hint-placeholder-count="3">
+                    <button onClick="{{ tc.pick }}" style="text-align: left; padding: 14px 15px; border-radius: 14px; border: {{ tc.border }}; background: {{ tc.bg }}; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+                      <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="padding: 3px 8px; border-radius: 7px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 700; background: color-mix(in srgb, {{ tc.accent }} 18%, transparent); color: {{ tc.accent }};">{{ tc.code }}</span>
+                        <span style="font-size: 14px; font-weight: 700; overflow-wrap: anywhere;">{{ tc.title }}</span>
+                      </div>
+                      <div style="display: flex; align-items: baseline; gap: 8px;">
+                        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 24px; font-weight: 700;">{{ tc.total }}</span>
+                        <span style="font-size: 12.5px; color: var(--muted);">{{ tc.subText }}</span>
+                      </div>
+                      <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px;">
+                        <sc-for list="{{ tc.chips }}" as="ch" hint-placeholder-count="4">
+                          <span style="padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: {{ ch.fg }};">{{ ch.label }}</span>
+                        </sc-for>
+                      </div>
+                    </button>
+                  </sc-for>
+                </div>
+
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                  <div style="display: inline-flex; padding: 4px; border-radius: 11px; background: var(--panel); border: 1px solid var(--line); gap: 4px;">
+                    <sc-for list="{{ req.viewTabs }}" as="vt" hint-placeholder-count="2">
+                      <button onClick="{{ vt.pick }}" style="min-height: 34px; padding: 0 13px; border-radius: 8px; border: none; background: {{ vt.bg }}; color: {{ vt.fg }}; box-shadow: {{ vt.shadow }}; cursor: pointer; font-size: 13px; font-weight: 500;">{{ vt.label }}</button>
+                    </sc-for>
+                  </div>
+                  <sc-if value="{{ req.hasEmailWindow }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ req.toggleWindow }}" style="min-height: 36px; padding: 0 12px; border-radius: 99px; border: 1px solid {{ req.winBorder }}; background: {{ req.winBg }}; color: {{ req.winFg }}; cursor: pointer; font-size: 12.5px;">{{ req.winLabel }}</button>
+                  </sc-if>
+                  <input type="text" value="{{ req.search }}" onInput="{{ req.setSearch }}" placeholder="ค้นหา ชื่อ, ทะเบียนรถ, ประตู, บริเวณ, ID…" style="flex: 1 1 210px; min-width: 0; min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px;">
+                </div>
+
+                <sc-if value="{{ req.isCasesView }}" hint-placeholder-val="{{ true }}">
+                  <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                      <sc-for list="{{ req.statusFilters }}" as="sf" hint-placeholder-count="5">
+                        <button onClick="{{ sf.pick }}" style="display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid {{ sf.border }}; background: {{ sf.bg }}; color: var(--text); cursor: pointer; font-size: 12.5px;">
+                          <span style="width: 7px; height: 7px; border-radius: 99px; background: {{ sf.dot }};"></span>{{ sf.label }}<b style="font-family: 'IBM Plex Mono', monospace;">{{ sf.count }}</b>
+                        </button>
+                      </sc-for>
+                    </div>
+
+                    <sc-if value="{{ req.casesEmpty }}" hint-placeholder-val="{{ false }}">
+                      <div style="padding: 32px 16px; border-radius: 14px; border: 1px dashed var(--line-2); text-align: center; color: var(--muted); font-size: 13px;">ไม่พบคำขอที่ตรงกับตัวกรอง</div>
+                    </sc-if>
+
+                    <sc-for list="{{ req.cases }}" as="cs" hint-placeholder-count="4">
+                      <div style="border: 1px solid {{ cs.cardBorder }}; border-radius: 14px; background: var(--panel); overflow: hidden; min-width: 0;">
+                        <button onClick="{{ cs.toggle }}" style="all: unset; box-sizing: border-box; width: 100%; padding: 13px 15px; cursor: pointer; display: flex; flex-direction: column; gap: 7px;">
+                          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;">
+                            <span style="padding: 2px 8px; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 700; background: color-mix(in srgb, {{ cs.accent }} 16%, transparent); color: {{ cs.accent }};">{{ cs.code }} #{{ cs.id }}</span>
+                            <span style="font-size: 14px; font-weight: 600; color: var(--text); overflow-wrap: anywhere;">{{ cs.title }}</span>
+                            <span style="flex: 1;"></span>
+                            <sc-if value="{{ cs.hasBounce }}" hint-placeholder-val="{{ false }}">
+                              <span style="padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; background: rgba(209,72,58,0.14); color: var(--danger);">⚠ เมลตีกลับ</span>
+                            </sc-if>
+                            <span style="padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--panel-2); color: var(--muted);">✉ {{ cs.emailBadge }}</span>
+                            <span style="padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; border: 1px solid {{ cs.stBorder }}; background: {{ cs.stBg }}; color: {{ cs.stFg }};">{{ cs.stLabel }}</span>
+                          </div>
+                          <div style="display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted);">
+                            <span>{{ cs.subTitle }}</span>
+                            <span style="margin-left: auto; font-size: 12px;">{{ cs.timeMeta }}</span>
+                          </div>
+                          <sc-if value="{{ cs.hasStepPreview }}" hint-placeholder-val="{{ false }}">
+                            <div style="font-size: 12px; color: var(--dim); overflow-wrap: anywhere;">{{ cs.stepPreview }}</div>
+                          </sc-if>
+                        </button>
+
+                        <sc-if value="{{ cs.open }}" hint-placeholder-val="{{ false }}">
+                          <div style="border-top: 1px solid var(--line); padding: 14px 15px; background: var(--bg-2); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px;">
+                            <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+                              <div style="font-size: 12.5px; font-weight: 700; color: var(--accent);">📄 ข้อมูลคำขอจาก MS Forms</div>
+                              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 12px; padding: 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel);">
+                                <sc-for list="{{ cs.formFields }}" as="ff" hint-placeholder-count="6">
+                                  <div style="min-width: 0;"><div style="font-size: 11px; color: var(--dim);">{{ ff.k }}</div><div style="font-size: 13px; color: var(--text); overflow-wrap: anywhere;">{{ ff.v }}</div></div>
+                                </sc-for>
+                              </div>
+                            </div>
+                            <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+                              <div style="font-size: 12.5px; font-weight: 700; color: var(--ok);">✉️ อีเมลที่จับคู่ได้ ({{ cs.emailCount }} ฉบับ)</div>
+                              <sc-if value="{{ cs.noEmails }}" hint-placeholder-val="{{ false }}">
+                                <div style="padding: 16px; border-radius: 10px; border: 1px dashed var(--line-2); color: var(--muted); font-size: 12.5px; text-align: center;">{{ cs.noEmailReason }}</div>
+                              </sc-if>
+                              <sc-for list="{{ cs.emails }}" as="em" hint-placeholder-count="2">
+                                <div style="padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 5px; min-width: 0;">
+                                  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                                    <span style="padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; background: {{ em.kindBg }}; color: {{ em.kindFg }};">{{ em.kindLabel }}</span>
+                                    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--muted);">{{ em.dt }}</span>
+                                    <span style="margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--dim); overflow-wrap: anywhere;">{{ em.filename }}</span>
+                                  </div>
+                                  <div style="font-size: 13px; font-weight: 600; overflow-wrap: anywhere;">{{ em.subject }}</div>
+                                  <div style="font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere;">{{ em.fromTo }}</div>
+                                  <sc-if value="{{ em.hasSteps }}" hint-placeholder-val="{{ false }}">
+                                    <div style="display: flex; flex-direction: column; gap: 3px; margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--line);">
+                                      <sc-for list="{{ em.steps }}" as="st" hint-placeholder-count="2">
+                                        <div style="font-size: 12px; color: {{ st.fg }}; overflow-wrap: anywhere;">{{ st.text }}</div>
+                                      </sc-for>
+                                    </div>
+                                  </sc-if>
+                                  <div style="display: flex; justify-content: flex-end;">
+                                    <button onClick="{{ em.toggleBody }}" style="padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer; font-size: 11.5px;">{{ em.bodyBtn }}</button>
+                                  </div>
+                                  <sc-if value="{{ em.bodyOpen }}" hint-placeholder-val="{{ false }}">
+                                    <pre style="margin: 0; padding: 9px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); font-family: 'IBM Plex Sans Thai', sans-serif; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; color: var(--text);">{{ em.body }}</pre>
+                                  </sc-if>
+                                </div>
+                              </sc-for>
+                            </div>
+                          </div>
+                        </sc-if>
+                      </div>
+                    </sc-for>
+
+                    <sc-if value="{{ req.hasPager }}" hint-placeholder-val="{{ false }}">
+                      <div style="display: flex; align-items: center; justify-content: space-between; padding-top: 6px; font-size: 13px; color: var(--muted);">
+                        <span>{{ req.pageInfo }}</span>
+                        <div style="display: flex; gap: 8px;">
+                          <button onClick="{{ req.prevPage }}" disabled="{{ req.noPrev }}" style="min-height: 36px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer;">‹ ก่อนหน้า</button>
+                          <button onClick="{{ req.nextPage }}" disabled="{{ req.noNext }}" style="min-height: 36px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer;">ถัดไป ›</button>
+                        </div>
+                      </div>
+                    </sc-if>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ req.isAuditView }}" hint-placeholder-val="{{ false }}">
+                  <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <sc-if value="{{ req.auditEmpty }}" hint-placeholder-val="{{ false }}">
+                      <div style="padding: 32px 16px; border-radius: 14px; border: 1px dashed var(--line-2); text-align: center; color: var(--ok); font-size: 13.5px;">✓ อีเมลคำขอ 3 หัวข้อทั้งหมดจับคู่กับ MS Forms ครบถ้วนแล้ว</div>
+                    </sc-if>
+                    <sc-for list="{{ req.auditEmails }}" as="ae" hint-placeholder-count="3">
+                      <div style="border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;">
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                          <span style="padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: var(--panel-2); color: {{ ae.fg }};">{{ ae.badge }}</span>
+                          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--muted);">{{ ae.dt }}</span>
+                          <span style="margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--dim);">{{ ae.filename }}</span>
+                        </div>
+                        <div style="font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere;">{{ ae.subject }}</div>
+                        <div style="font-size: 12px; color: var(--muted); overflow-wrap: anywhere;">{{ ae.fromTo }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+
         <!-- ===== SETTINGS ===== -->
         <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
           <div style="display: flex; flex-direction: column; gap: 15px; min-width: 0;">
@@ -3024,6 +3237,10 @@ class Component extends DCLogic {
        flips off (see setCompareToggle) means every branch below only has to check g === 'day'
        and compareOn together, never a fourth state. */
     compareOn: true,
+    reqBusy: false, reqBusyText: '', reqTopic: 'all', reqStatus: 'all', reqView: 'cases',
+    reqWindowOnly: true, reqSearch: '', reqPage: 0, reqOpenId: '', reqOpenBodies: {},
+    reqForms: [], reqEmails: [], reqData: null, reqCacheLoaded: false,
+    reqDropOpen: false, reqDropLoading: false, reqDropError: '', reqDropFiles: [],
     rev: 0
   };
 
@@ -3523,6 +3740,7 @@ class Component extends DCLogic {
     this.setState({ page, drawerOpen: false, loading: true, builderDraft: null });
     if (this._loadT) clearTimeout(this._loadT);
     this._loadT = setTimeout(() => this.setState({ loading: false }), 260);
+    if (page === 'reqmatch' && !this.state.reqCacheLoaded) this.reqLoadCache();
     if (page === 'settings' && this.core().auth.isAdmin()) this.loadUserList();
   };
   /* Records, already filtered to one module — the drill-through target for KPI cards. Clears
@@ -7548,6 +7766,452 @@ class Component extends DCLogic {
     el.dataset.qrUrl = url;
     this.drawQr(el, url, 156); /* 196px box − 20px padding on each side */
   };
+  /* ---------- Request <-> Email Reconciliation (3 MS Forms + .eml/.zip) ---------- */
+  reqOpenDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { resolve(null); return; }
+      const req = window.indexedDB.open('soc_reqmatch_v1', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('cache')) req.result.createObjectStore('cache'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async reqLoadCache() {
+    try {
+      const db = await this.reqOpenDb();
+      if (!db) { this.setState({ reqCacheLoaded: true }); return; }
+      const saved = await new Promise((resolve) => {
+        const tx = db.transaction('cache', 'readonly');
+        const g = tx.objectStore('cache').get('latest');
+        g.onsuccess = () => resolve(g.result || null);
+        g.onerror = () => resolve(null);
+      });
+      db.close();
+      if (saved && ((saved.forms && saved.forms.length) || (saved.emails && saved.emails.length))) {
+        this.reqReconcile(saved.forms || [], saved.emails || []);
+      }
+      this.setState({ reqCacheLoaded: true });
+    } catch (_) {
+      this.setState({ reqCacheLoaded: true });
+    }
+  }
+  async reqSaveCache(forms, emails) {
+    try {
+      const db = await this.reqOpenDb();
+      if (!db) return;
+      await new Promise((resolve) => {
+        const tx = db.transaction('cache', 'readwrite');
+        tx.objectStore('cache').put({ forms, emails, savedAt: Date.now() }, 'latest');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      db.close();
+    } catch (_) {}
+  }
+  reqReconcile(forms, emails) {
+    const rq = window.SOCRequests;
+    if (!rq) return;
+    const data = rq.reconcileRequests(forms, emails);
+    this.setState({ reqForms: forms, reqEmails: emails, reqData: data, reqPage: 0 });
+  }
+  reqClear = async () => {
+    this.setState({ reqForms: [], reqEmails: [], reqData: null, reqOpenId: '', reqOpenBodies: {}, reqPage: 0 });
+    await this.reqSaveCache([], []);
+    this.flash('ล้างข้อมูลคำขอ-อีเมลแล้ว');
+  };
+  reqPickFiles = async (files, inputEl) => {
+    if (!files || !files.length) return;
+    const entries = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      entries.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    }
+    if (inputEl) inputEl.value = '';
+    await this.reqProcessEntries(entries);
+  };
+  async reqProcessEntries(entries) {
+    const rq = window.SOCRequests;
+    if (!rq) { this.flash('ไม่พบโมดูล soc-requests.js', 'var(--danger)'); return; }
+    this.setState({ reqBusy: true, reqBusyText: 'กำลังอ่านไฟล์คำขอและอีเมล…' });
+    try {
+      const newForms = [], newEmails = [];
+      for (let i = 0; i < entries.length; i++) {
+        const ent = entries[i];
+        const low = ent.name.toLowerCase();
+        if (low.endsWith('.xlsx')) {
+          this.setState({ reqBusyText: 'กำลังอ่านไฟล์ Forms: ' + ent.name + '…' });
+          const rows = await rq.readXlsxRows(ent.bytes);
+          const parsed = rq.parseFormRows(rows);
+          if (parsed && parsed.rows && parsed.rows.length) {
+            parsed.rows.forEach(r => newForms.push(r));
+          } else {
+            this.flash('ไม่พบคอลัมน์คำขอ 3 หัวข้อใน ' + ent.name, 'var(--warn)');
+          }
+        } else if (low.endsWith('.zip')) {
+          this.setState({ reqBusyText: 'กำลังแตกไฟล์อีเมลจาก ' + ent.name + '…' });
+          const emls = await rq.unzipEmlEntries(ent.bytes, (done, total) => {
+            if (done % 50 === 0 || done === total) this.setState({ reqBusyText: 'แตกอีเมล ' + ent.name + ': ' + done + '/' + total });
+          });
+          for (let j = 0; j < emls.length; j++) {
+            newEmails.push(rq.parseEmlBytes(emls[j].bytes, emls[j].name));
+          }
+        } else if (low.endsWith('.eml')) {
+          newEmails.push(rq.parseEmlBytes(ent.bytes, ent.name));
+        }
+      }
+      /* Merge cleanly with existing forms + emails without duplicating IDs */
+      const fMap = new Map();
+      (this.state.reqForms || []).forEach(f => fMap.set(f.topic + ':' + f.id, f));
+      newForms.forEach(f => fMap.set(f.topic + ':' + f.id, f));
+      const mergedForms = Array.from(fMap.values());
+
+      const eMap = new Map();
+      const eKey = (e) => e.messageId || (e.subject + '|' + e.dtIso + '|' + e.from + '|' + (e.body || '').slice(0, 60));
+      (this.state.reqEmails || []).forEach(e => eMap.set(eKey(e), e));
+      newEmails.forEach(e => eMap.set(eKey(e), e));
+      const mergedEmails = Array.from(eMap.values());
+
+      this.setState({ reqBusyText: 'กำลังคัดแยกเมลและจับคู่คำขอ…' });
+      this.reqReconcile(mergedForms, mergedEmails);
+      await this.reqSaveCache(mergedForms, mergedEmails);
+      this.flash('✓ นำเข้าเสร็จสิ้น — Forms ' + mergedForms.length + ' คำขอ · อีเมล ' + mergedEmails.length + ' ฉบับ');
+    } catch (e) {
+      this.flash('อ่านไฟล์ไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
+    } finally {
+      this.setState({ reqBusy: false, reqBusyText: '' });
+    }
+  }
+  reqOpenDrop = async () => {
+    this.setState({ reqDropOpen: true, reqDropLoading: true, reqDropError: '', reqDropFiles: [] });
+    try {
+      const res = await this.core().dropTeamApi('list');
+      if (res.error) throw new Error(res.error);
+      const list = (res.files || []).filter(f => /\.(xlsx|zip|eml)$/i.test(f.filename || f.pathname || '')).map(f => ({
+        pathname: f.pathname,
+        name: f.filename || f.pathname.split('/').pop(),
+        size: Number(f.size) || 0,
+        checked: true
+      }));
+      this.setState({ reqDropLoading: false, reqDropFiles: list });
+    } catch (e) {
+      this.setState({ reqDropLoading: false, reqDropError: 'โหลดรายการ SOC Drop ไม่สำเร็จ: ' + (e && e.message || e) });
+    }
+  };
+  reqPullDrop = async () => {
+    const picks = (this.state.reqDropFiles || []).filter(f => f.checked);
+    if (!picks.length) return;
+    this.setState({ reqDropOpen: false, reqBusy: true, reqBusyText: 'กำลังดาวน์โหลดไฟล์จาก SOC Drop (0/' + picks.length + ')…' });
+    try {
+      const entries = [];
+      for (let i = 0; i < picks.length; i++) {
+        const p = picks[i];
+        this.setState({ reqBusyText: 'กำลังโหลดจาก SOC Drop: ' + p.name + ' (' + (i + 1) + '/' + picks.length + ')…' });
+        const tok = await this.core().dropTeamApi('download-url', { pathname: p.pathname });
+        if (tok.error || !tok.url) throw new Error(tok.error || 'download-url failed');
+        const resp = await fetch(tok.url);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status + ' while downloading ' + p.name);
+        entries.push({ name: p.name, bytes: new Uint8Array(await resp.arrayBuffer()) });
+      }
+      await this.reqProcessEntries(entries);
+    } catch (e) {
+      this.setState({ reqBusy: false, reqBusyText: '' });
+      this.flash('ดึงไฟล์จาก SOC Drop ไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
+    }
+  };
+  reqExportExcel = async () => {
+    const data = this.state.reqData, rq = window.SOCRequests;
+    if (!data || !rq || !window.ExcelJS) return;
+    this.setState({ reqBusy: true, reqBusyText: 'กำลังสร้างไฟล์ Excel เปรียบเทียบ…' });
+    try {
+      const wb = new window.ExcelJS.Workbook();
+      wb.creator = 'SOC Command Center'; wb.created = new Date();
+      const sheet = (name, head, rows, widths) => {
+        const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+        ws.columns = head.map((h, i) => ({ header: h, width: widths[i] || 14 }));
+        rows.forEach(r => ws.addRow(r));
+        ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F6F5E' } };
+        ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: head.length } };
+        return ws;
+      };
+      const count = rq.buildComparisonWorkbook({ sheet, data, inWindowOnly: this.state.reqWindowOnly });
+      const buf = await wb.xlsx.writeBuffer();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = 'สรุปเปรียบเทียบคำขอ3หัวข้อ_อีเมล_' + new Date().toISOString().slice(0, 10) + '.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      this.flash('✓ ส่งออก Excel เปรียบเทียบแล้ว (' + count + ' คำขอ)');
+    } catch (e) {
+      this.flash('ส่งออก Excel ไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
+    } finally {
+      this.setState({ reqBusy: false, reqBusyText: '' });
+    }
+  };
+  buildReqMatch() {
+    const s = this.state, rq = window.SOCRequests;
+    const data = s.reqData;
+    const hasData = !!((s.reqForms || []).length || (s.reqEmails || []).length);
+    const fmtBytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+    const dropFiles = (s.reqDropFiles || []).map((f, i) => ({
+      name: f.name, sizeText: fmtBytes(f.size), checked: !!f.checked,
+      toggle: () => {
+        const next = (this.state.reqDropFiles || []).map((x, idx) => idx === i ? Object.assign({}, x, { checked: !x.checked }) : x);
+        this.setState({ reqDropFiles: next });
+      }
+    }));
+    const checkedCount = dropFiles.filter(f => f.checked).length;
+    const drop = {
+      show: !!s.reqDropOpen,
+      loading: !!s.reqDropLoading,
+      error: s.reqDropError || '',
+      empty: !!s.reqDropOpen && !s.reqDropLoading && !s.reqDropError && !dropFiles.length,
+      files: dropFiles,
+      noPull: !!s.reqDropLoading || !!s.reqBusy || !checkedCount,
+      pullLabel: 'นำเข้าที่เลือก (' + checkedCount + ' ไฟล์)',
+      pull: this.reqPullDrop,
+      close: () => this.setState({ reqDropOpen: false })
+    };
+
+    const emptyRes = {
+      busy: !!s.reqBusy, busyText: s.reqBusyText || '', hasData, noData: !hasData,
+      canExport: !!(data && data.cases.length && !s.reqBusy), metaText: '',
+      pickFiles: (e) => this.reqPickFiles(e.target.files, e.target),
+      openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
+      topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '',
+      toggleWindow: () => {}, search: s.reqSearch || '', setSearch: () => {},
+      isCasesView: true, isAuditView: false, statusFilters: [], casesEmpty: true, cases: [],
+      hasPager: false, pageInfo: '', noPrev: true, noNext: true, prevPage: () => {}, nextPage: () => {},
+      auditEmpty: true, auditEmails: []
+    };
+    if (!hasData || !data || !rq) return emptyRes;
+
+    const range = data.emailRange;
+    const winTxt = range ? (rq.fmtThaiDateTime(range.from).split(' ')[0] + ' – ' + rq.fmtThaiDateTime(range.to)) : '';
+    const metaText = 'MS Forms: ' + data.cases.length + ' คำขอ · อีเมลทั้งหมด: ' + data.totalUniqueEmails + ' ฉบับ'
+      + (range ? (' · ช่วงอีเมล: ' + rq.fmtThaiDateTime(range.from) + ' ถึง ' + rq.fmtThaiDateTime(range.to)) : '')
+      + ' · คัดแยกออก ' + data.otherEmails.length + ' ฉบับ · Flow Error ' + data.flowErrors.length + ' ฉบับ';
+
+    const winFiltered = s.reqWindowOnly && range
+      ? data.cases.filter(c => c.inEmailWindow || c.emailCount > 0)
+      : data.cases;
+
+    const topicCards = rq.TOPICS.map(t => {
+      const list = winFiltered.filter(c => c.topic === t.id);
+      const matched = list.filter(c => c.emailCount > 0).length;
+      const app = list.filter(c => c.status === 'approved').length;
+      const pen = list.filter(c => c.status === 'pending' || c.status === 'notified').length;
+      const rej = list.filter(c => c.status === 'rejected').length;
+      const active = s.reqTopic === t.id;
+      return {
+        id: t.id, code: t.code, title: t.label, total: list.length, matched,
+        subText: 'จับคู่เมล ' + matched + '/' + list.length + ' คำขอ',
+        border: active ? ('1.5px solid ' + t.color) : '1px solid var(--line)',
+        bg: active ? ('color-mix(in srgb, ' + t.color + ' 9%, var(--panel))') : 'var(--panel)',
+        accent: t.color,
+        chips: [
+          { label: '✓ อนุมัติ ' + app, fg: 'var(--ok)' },
+          { label: '⏳ รอผล ' + pen, fg: 'var(--warn)' },
+          { label: '✕ ไม่อนุมัติ ' + rej, fg: 'var(--danger)' }
+        ],
+        pick: () => this.setState({ reqTopic: active ? 'all' : t.id, reqPage: 0 })
+      };
+    });
+
+    const auditAll = []
+      .concat(data.unmatchedTopicEmails.map(e => ({ badge: 'ยังไม่จับคู่ (' + (rq.TOPIC_MAP[e.topic] ? rq.TOPIC_MAP[e.topic].code : e.topic) + ')', fg: 'var(--danger)', e })))
+      .concat(data.flowErrors.map(e => ({ badge: '⚠ Flow Error', fg: 'var(--warn)', e })))
+      .concat(data.otherEmails.map(e => ({ badge: 'คัดออก (เมลทั่วไป)', fg: 'var(--muted)', e })));
+
+    const view = s.reqView === 'audit' ? 'audit' : 'cases';
+    const viewTabs = [
+      { id: 'cases', label: 'รายการคำขอ ↔ อีเมล (' + winFiltered.length + ')' },
+      { id: 'audit', label: 'อีเมลที่คัดแยก / Error (' + auditAll.length + ')' }
+    ].map(v => {
+      const active = view === v.id;
+      return {
+        label: v.label,
+        bg: active ? 'var(--accent)' : 'transparent',
+        fg: active ? '#fff' : 'var(--muted)',
+        shadow: active ? 'var(--shadow-sm)' : 'none',
+        pick: () => this.setState({ reqView: v.id })
+      };
+    });
+
+    const q = String(s.reqSearch || '').trim().toLowerCase();
+    const byTopic = s.reqTopic === 'all' ? winFiltered : winFiltered.filter(c => c.topic === s.reqTopic);
+    const byQuery = q ? byTopic.filter(c => {
+      const hay = [c.id, c.reqName, c.reqEmail, c.visitor, c.plate, c.doors, c.location, c.purpose, c.details, c.reason, c.dept, c.lastEmailSubj, c.rejectNote]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    }) : byTopic;
+
+    const countOf = (st) => st === 'all' ? byQuery.length
+      : st === 'matched' ? byQuery.filter(c => c.emailCount > 0).length
+      : byQuery.filter(c => c.status === st).length;
+
+    const stFilterDefs = [
+      { id: 'all', label: 'ทั้งหมด', dot: 'var(--accent)' },
+      { id: 'matched', label: 'มีอีเมลคู่', dot: '#2b6cb0' },
+      { id: 'approved', label: 'อนุมัติแล้ว', dot: 'var(--ok)' },
+      { id: 'pending', label: 'รออนุมัติ / รอผล', dot: 'var(--warn)' },
+      { id: 'rejected', label: 'ไม่อนุมัติ', dot: 'var(--danger)' },
+      { id: 'no_email', label: 'ไม่มีอีเมลคู่', dot: 'var(--dim)' }
+    ];
+    const stPick = s.reqStatus || 'all';
+    const statusFilters = stFilterDefs.map(f => {
+      const cnt = f.id === 'pending' ? (countOf('pending') + countOf('notified')) : countOf(f.id);
+      const active = stPick === f.id;
+      return {
+        label: f.label, count: cnt, dot: f.dot,
+        border: active ? 'var(--accent-line)' : 'var(--line)',
+        bg: active ? 'var(--accent-soft)' : 'var(--panel)',
+        pick: () => this.setState({ reqStatus: f.id, reqPage: 0 })
+      };
+    });
+
+    const filteredCases = stPick === 'all' ? byQuery
+      : stPick === 'matched' ? byQuery.filter(c => c.emailCount > 0)
+      : stPick === 'pending' ? byQuery.filter(c => c.status === 'pending' || c.status === 'notified')
+      : byQuery.filter(c => c.status === stPick);
+
+    const PAGE_SIZE = 25;
+    const totalPages = Math.max(1, Math.ceil(filteredCases.length / PAGE_SIZE));
+    const pageIdx = Math.min(Math.max(0, s.reqPage || 0), totalPages - 1);
+    const pageRows = filteredCases.slice(pageIdx * PAGE_SIZE, (pageIdx + 1) * PAGE_SIZE);
+
+    const ST_STYLE = {
+      approved: { fg: 'var(--ok)', bg: 'rgba(62,207,142,0.12)', bd: 'rgba(62,207,142,0.35)' },
+      rejected: { fg: 'var(--danger)', bg: 'rgba(232,115,95,0.12)', bd: 'rgba(232,115,95,0.35)' },
+      pending: { fg: 'var(--warn)', bg: 'rgba(244,191,82,0.14)', bd: 'rgba(244,191,82,0.38)' },
+      notified: { fg: '#4c7ef3', bg: 'rgba(76,126,243,0.12)', bd: 'rgba(76,126,243,0.35)' },
+      no_email: { fg: 'var(--dim)', bg: 'var(--panel-2)', bd: 'var(--line)' }
+    };
+    const KIND_STYLE = {
+      approval_req: { label: 'ขออนุมัติ', bg: 'rgba(244,191,82,0.16)', fg: 'var(--warn)' },
+      result: { label: 'แจ้งผล', bg: 'rgba(62,207,142,0.15)', fg: 'var(--ok)' },
+      notify: { label: 'แจ้งคำขอ', bg: 'rgba(76,126,243,0.15)', fg: '#4c7ef3' },
+      reply: { label: 'ตอบกลับ', bg: 'var(--panel-2)', fg: 'var(--text)' },
+      undeliverable: { label: '⚠ ตีกลับ', bg: 'rgba(232,115,95,0.16)', fg: 'var(--danger)' }
+    };
+
+    const buildFormFields = (c) => {
+      const f = [['รหัสคำขอ', '#' + c.id], ['เวลาส่งฟอร์ม', rq.fmtThaiDateTime(c.completedIso)], ['ผู้ขอ', c.reqName || '-'], ['อีเมลผู้ขอ', c.reqEmail || '-']];
+      if (c.topic === 'parking') {
+        f.push(['วันที่เข้าจอด', rq.fmtThaiDateTime(c.targetDate) || '-'], ['ช่วงเวลา', c.timeRange || '-'], ['Visitor', c.visitor || '-'], ['ทะเบียนรถ', c.plate || '-'], ['ยี่ห้อ / สี', [c.brand, c.color].filter(Boolean).join(' · ') || '-'], ['จำนวนช่อง / แผนก', [c.slots ? c.slots + ' ช่อง' : '', c.dept].filter(Boolean).join(' · ') || '-'], ['วัตถุประสงค์', c.reason || '-']);
+      } else if (c.topic === 'acc') {
+        f.push(['วันที่ขอ', rq.fmtThaiDateTime(c.targetDate) || '-'], ['ประเภทคำขอ', c.actionType || '-'], ['ประตูที่ขอ', c.doors || '-'], ['รหัสพนักงาน', c.empId || '-'], ['จำนวนคน', c.peopleCount || '-'], ['ผู้จัดการแผนก', c.managerName || '-'], ['เหตุผล', c.reason || '-']);
+        if (c.peopleList) f.push(['รายชื่อเพิ่มเติม', c.peopleList]);
+      } else {
+        f.push(['วันเกิดเหตุ', rq.fmtThaiDateTime(c.targetDate) || '-'], ['ช่วงเวลา', c.timeRange || '-'], ['บริเวณ', c.location || '-'], ['แผนก / ตำแหน่ง', [c.dept, c.position].filter(Boolean).join(' · ') || '-'], ['บริการ / โทร', [c.serviceType, c.phone].filter(Boolean).join(' · ') || '-'], ['วัตถุประสงค์', c.purpose || '-'], ['รายละเอียด', c.details || '-']);
+      }
+      return f.map(pair => ({ k: pair[0], v: String(pair[1] || '-') }));
+    };
+
+    const openBodies = s.reqOpenBodies || {};
+    const cases = pageRows.map(c => {
+      const tp = rq.TOPIC_MAP[c.topic] || { code: c.topic.toUpperCase(), color: 'var(--accent)' };
+      const st = ST_STYLE[c.status] || ST_STYLE.no_email;
+      const caseKey = c.topic + ':' + c.id;
+      const isOpen = s.reqOpenId === caseKey;
+      const title = c.topic === 'parking'
+        ? [c.reqName || c.visitor || 'ไม่ระบุชื่อ', c.plate ? 'ทะเบียน ' + c.plate : '', c.visitor && c.reqName && c.visitor !== c.reqName ? '(' + c.visitor + ')' : ''].filter(Boolean).join(' · ')
+        : c.topic === 'acc'
+        ? [c.reqName || 'ไม่ระบุชื่อ', c.actionType || '', c.doors || ''].filter(Boolean).join(' · ')
+        : [c.reqName || 'ไม่ระบุชื่อ', c.location || '', c.purpose || ''].filter(Boolean).join(' · ');
+      const subTitle = c.topic === 'parking'
+        ? ('วันจอด ' + (rq.fmtThaiDateTime(c.targetDate) || '-') + (c.timeRange ? ' (' + c.timeRange + ')' : '') + (c.dept ? ' · ' + c.dept : ''))
+        : c.topic === 'acc'
+        ? ('วันที่ขอ ' + (rq.fmtThaiDateTime(c.targetDate) || '-') + (c.reason ? ' · ' + c.reason : ''))
+        : ('เหตุการณ์ ' + (rq.fmtThaiDateTime(c.targetDate) || '-') + (c.timeRange ? ' (' + c.timeRange + ')' : '') + (c.dept ? ' · ' + c.dept : ''));
+      const stepPreview = rq.formatStepsSummary(c);
+      return {
+        id: String(c.id), code: tp.code, accent: tp.color, title, subTitle,
+        timeMeta: 'ส่งฟอร์ม ' + rq.fmtThaiDateTime(c.completedIso),
+        hasBounce: !!c.hasBounce,
+        emailBadge: c.emailCount + ' เมล',
+        stLabel: rq.STATUS_TH[c.status] || c.status,
+        stBorder: st.bd, stBg: st.bg, stFg: st.fg,
+        hasStepPreview: !!(stepPreview && c.emailCount),
+        stepPreview,
+        cardBorder: isOpen ? 'var(--accent-line)' : 'var(--line)',
+        open: isOpen,
+        toggle: () => this.setState({ reqOpenId: isOpen ? '' : caseKey }),
+        formFields: isOpen ? buildFormFields(c) : [],
+        emailCount: c.emailCount,
+        noEmails: !c.emailCount,
+        noEmailReason: c.inEmailWindow
+          ? 'ไม่พบอีเมลที่จับคู่ได้ในช่วงเวลานี้ (อาจส่งเมลไม่สำเร็จหรือ Flow หยุดทำงาน)'
+          : 'คำขอนี้ส่งนอกช่วงเวลาของไฟล์อีเมลที่นำเข้า',
+        emails: isOpen ? c.emails.map((em, idx) => {
+          const ks = KIND_STYLE[em.kind] || { label: em.kind || 'อีเมล', bg: 'var(--panel-2)', fg: 'var(--muted)' };
+          const bKey = caseKey + ':' + idx;
+          const bOpen = !!openBodies[bKey];
+          return {
+            kindLabel: ks.label, kindBg: ks.bg, kindFg: ks.fg,
+            dt: rq.fmtThaiDateTime(em.dtIso) || em.dtIso || '-',
+            filename: em.filename || '-',
+            subject: em.subject || '(ไม่มีหัวข้อ)',
+            fromTo: 'จาก: ' + (em.from || '-') + ' → ถึง: ' + (em.to || '-'),
+            hasSteps: !!(em.steps && em.steps.length),
+            steps: (em.steps || []).map(stItem => ({
+              fg: stItem.status === 'approved' ? 'var(--ok)' : stItem.status === 'rejected' ? 'var(--danger)' : 'var(--warn)',
+              text: (stItem.status === 'approved' ? '✅ อนุมัติ' : stItem.status === 'rejected' ? '❌ ไม่อนุมัติ' : '⏳ รออนุมัติ')
+                + ' — ' + [stItem.role, stItem.approver].filter(Boolean).join(' : ')
+                + (stItem.note ? ' (หมายเหตุ: ' + stItem.note + ')' : '')
+            })),
+            bodyBtn: bOpen ? 'ซ่อนเนื้อหาอีเมล' : 'ดูเนื้อหาอีเมล',
+            bodyOpen: bOpen,
+            body: em.body || '',
+            toggleBody: () => {
+              const next = Object.assign({}, this.state.reqOpenBodies || {});
+              next[bKey] = !bOpen;
+              this.setState({ reqOpenBodies: next });
+            }
+          };
+        }) : []
+      };
+    });
+
+    const filteredAudit = q ? auditAll.filter(a => {
+      const hay = [a.badge, a.e.subject, a.e.from, a.e.to, a.e.filename].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    }) : auditAll;
+
+    return {
+      busy: !!s.reqBusy, busyText: s.reqBusyText || '', hasData: true, noData: false,
+      canExport: !!(data.cases.length && !s.reqBusy), metaText,
+      pickFiles: (e) => this.reqPickFiles(e.target.files, e.target),
+      openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
+      topicCards, viewTabs,
+      hasEmailWindow: !!range,
+      winLabel: s.reqWindowOnly ? ('ช่วงอีเมล (' + winTxt + ') · แสดง ' + winFiltered.length + '/' + data.cases.length) : ('แสดงทั้งหมดทุกวันที่ (' + data.cases.length + ' คำขอ)'),
+      winBorder: s.reqWindowOnly ? 'var(--accent-line)' : 'var(--line)',
+      winBg: s.reqWindowOnly ? 'var(--accent-soft)' : 'var(--panel)',
+      winFg: s.reqWindowOnly ? 'var(--accent)' : 'var(--text)',
+      toggleWindow: () => this.setState({ reqWindowOnly: !s.reqWindowOnly, reqPage: 0 }),
+      search: s.reqSearch || '',
+      setSearch: (e) => this.setState({ reqSearch: e.target.value, reqPage: 0 }),
+      isCasesView: view === 'cases',
+      isAuditView: view === 'audit',
+      statusFilters,
+      casesEmpty: filteredCases.length === 0,
+      cases,
+      hasPager: totalPages > 1,
+      pageInfo: 'หน้า ' + (pageIdx + 1) + ' / ' + totalPages + ' (' + filteredCases.length + ' รายการ)',
+      noPrev: pageIdx <= 0, noNext: pageIdx >= totalPages - 1,
+      prevPage: () => this.setState({ reqPage: Math.max(0, pageIdx - 1) }),
+      nextPage: () => this.setState({ reqPage: Math.min(totalPages - 1, pageIdx + 1) }),
+      auditEmpty: filteredAudit.length === 0,
+      auditEmails: filteredAudit.slice(0, 120).map(a => ({
+        badge: a.badge, fg: a.fg,
+        dt: rq.fmtThaiDateTime(a.e.dtIso) || a.e.dtIso || '-',
+        filename: a.e.filename || '-',
+        subject: a.e.subject || '(ไม่มีหัวข้อ)',
+        fromTo: 'จาก: ' + (a.e.from || '-') + ' → ถึง: ' + (a.e.to || '-')
+      }))
+    };
+  }
   /* stable ref: stays mounted across re-renders while on Settings and cleanly drops its Realtime
      channel the moment the user navigates away from Settings */
   dropBoxRef = (el) => {
@@ -8141,6 +8805,7 @@ class Component extends DCLogic {
       acc: { kicker: 'Access Control Map', title: 'ผังประตู ACC' },
       roster: { kicker: 'Duty Roster', title: 'ตารางเวร' },
       cctv: { kicker: 'Weekly CCTV Check', title: 'ตรวจกล้องประจำสัปดาห์' },
+      reqmatch: { kicker: 'Forms ↔ Email Reconciliation', title: 'คำขอ 3 หัวข้อ ↔ อีเมล' },
       pdf: { kicker: 'Report Export', title: 'ส่งออกรายงาน' },
       kpi: { kicker: 'Key Performance Indicators', title: 'KPI' },
       settings: { kicker: 'System', title: 'ตั้งค่าระบบ' }
@@ -8321,6 +8986,7 @@ class Component extends DCLogic {
           navItem('acc', 'ผังประตู ACC', 'AC', '#7c8cff', ''),
           navItem('repairs', 'ตามงานซ่อม', 'RP', '#e0763f', String(this.repairJobs().filter(j => j.status !== 'closed' && j.status !== 'rejected').length)),
           navItem('links', 'รวมลิงก์', 'LK', 'var(--muted)', s.linkLoaded ? String((s.linkRows || []).length) : ''),
+          navItem('reqmatch', 'คำขอ ↔ อีเมล', 'RQ', '#4c7ef3', s.reqData ? String(s.reqData.cases.length) : ''),
           navItem('pdf', 'Export PDF', 'PD', 'var(--muted)')
         ] },
         { title: 'System', items: [navItem('settings', 'ตั้งค่า', 'ST', 'var(--muted)')] }
@@ -8360,6 +9026,8 @@ class Component extends DCLogic {
       })),
       isRepairs: page === 'repairs',
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
+      isReqMatch: page === 'reqmatch',
+      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
       isKpi: page === 'kpi',
