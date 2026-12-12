@@ -1046,19 +1046,6 @@
       ctRows, [8, 18, 22, 22, 14, 15, 22, 24, 17, 16, 18, 44, 24, 36]);
     styleSheet(ctWs, 14, [3, 4, 7, 8, 12, 13, 14], '3. เปรียบเทียบคำขอข้อมูลกล้องวงจรปิด CCTV (MS Forms ↔ Email)');
     paintStatusCol(ctWs, ct, 10);
-
-    /* 5. Unmatched emails & flow issues audit sheet */
-    const auditEmails = (data.unmatchedTopicEmails || []).concat(data.flowErrors || []);
-    if (auditEmails.length) {
-      const auRows = auditEmails.map(e => [
-        (TOPIC_MAP[e.topic] || {}).label || (e.topic === 'flow_error' ? 'Flow Error' : e.topic),
-        e.kind, fmtThaiDateTime(e.dtIso), e.subject, e.from, e.to, e.filename
-      ]);
-      const auWs = sheet('อีเมลไม่เข้าคู่-แจ้งเตือน',
-        ['กลุ่ม', 'ประเภท', 'วันเวลาอีเมล', 'หัวข้ออีเมล', 'ผู้ส่ง', 'ผู้รับ', 'ไฟล์ .eml'],
-        auRows, [18, 16, 18, 40, 28, 28, 32]);
-      styleSheet(auWs, 7, [4, 5, 6, 7], 'รายการอีเมลที่ยังไม่มีคำขอในฟอร์มคู่กัน หรือแจ้ง Flow ล้มเหลว');
-    }
     return cases.length;
   }
 
