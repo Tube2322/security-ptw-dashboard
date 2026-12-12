@@ -33,7 +33,7 @@
 <script src="./soc-cctv.js?v=20261206a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
-<script src="./soc-requests.js?v=20261212c"></script>
+<script src="./soc-requests.js?v=20261212d"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2584,7 +2584,7 @@
 
                 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
                   <div style="display: inline-flex; flex-wrap: wrap; padding: 4px; border-radius: 11px; background: var(--panel); border: 1px solid var(--line); gap: 4px;">
-                    <sc-for list="{{ req.viewTabs }}" as="vt" hint-placeholder-count="4">
+                    <sc-for list="{{ req.viewTabs }}" as="vt" hint-placeholder-count="3">
                       <button onClick="{{ vt.pick }}" style="min-height: 34px; padding: 0 13px; border-radius: 8px; border: none; background: {{ vt.bg }}; color: {{ vt.fg }}; box-shadow: {{ vt.shadow }}; cursor: pointer; font-size: 13px; font-weight: 500;">{{ vt.label }}</button>
                     </sc-for>
                   </div>
@@ -2698,25 +2698,6 @@
                         </div>
                       </div>
                     </sc-if>
-                  </div>
-                </sc-if>
-
-                <sc-if value="{{ req.isAuditView }}" hint-placeholder-val="{{ false }}">
-                  <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <sc-if value="{{ req.auditEmpty }}" hint-placeholder-val="{{ false }}">
-                      <div style="padding: 32px 16px; border-radius: 14px; border: 1px dashed var(--line-2); text-align: center; color: var(--ok); font-size: 13.5px;">✓ อีเมลคำขอ 3 หัวข้อทั้งหมดจับคู่กับ MS Forms ครบถ้วนแล้ว</div>
-                    </sc-if>
-                    <sc-for list="{{ req.auditEmails }}" as="ae" hint-placeholder-count="3">
-                      <div style="border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;">
-                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-                          <span style="padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: var(--panel-2); color: {{ ae.fg }};">{{ ae.badge }}</span>
-                          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--muted);">{{ ae.dt }}</span>
-                          <span style="margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--dim);">{{ ae.filename }}</span>
-                        </div>
-                        <div style="font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere;">{{ ae.subject }}</div>
-                        <div style="font-size: 12px; color: var(--muted); overflow-wrap: anywhere;">{{ ae.fromTo }}</div>
-                      </div>
-                    </sc-for>
                   </div>
                 </sc-if>
               </div>
@@ -8006,9 +7987,9 @@ class Component extends DCLogic {
 
     const range = data.emailRange;
     const winTxt = range ? (rq.fmtThaiDateTime(range.from.slice(0, 10)) + ' – ' + rq.fmtThaiDateTime(range.to.slice(0, 10))) : '';
-    const metaText = 'MS Forms: ' + data.cases.length + ' คำขอ · อีเมลทั้งหมด: ' + data.totalUniqueEmails + ' ฉบับ'
+    const totalMatchedEmails = data.cases.reduce((acc, c) => acc + (c.emailCount || 0), 0);
+    const metaText = 'MS Forms: ' + data.cases.length + ' คำขอ · อีเมลที่จับคู่ได้: ' + totalMatchedEmails + ' ฉบับ'
       + (range ? (' · ช่วงอีเมล: ' + rq.fmtThaiDateTime(range.from) + ' ถึง ' + rq.fmtThaiDateTime(range.to)) : '')
-      + ' · คัดแยกออก ' + data.otherEmails.length + ' ฉบับ · Flow Error ' + data.flowErrors.length + ' ฉบับ'
       + ' · 💾 แคชในเบราว์เซอร์ (IndexedDB)';
 
     const winFiltered = s.reqWindowOnly && range
@@ -8046,10 +8027,9 @@ class Component extends DCLogic {
     });
 
     const cardCases = mPick === 'all' ? winFiltered : winFiltered.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
-    const view = s.reqView === 'audit' ? 'audit' : 'cases';
     const topicCards = rq.TOPICS.map((t, idx) => {
       const allTopicMatched = allMatched.filter(c => c.topic === t.id);
-      const active = view === 'cases' && activeTopicId === t.id;
+      const active = activeTopicId === t.id;
       const list = active ? (mPick === 'all' ? winFiltered.filter(c => c.topic === t.id) : cardCases.filter(c => c.topic === t.id)) : winFiltered.filter(c => c.topic === t.id);
       const matchedList = list.filter(c => c.emailCount > 0);
       const matched = matchedList.length;
@@ -8079,14 +8059,9 @@ class Component extends DCLogic {
       };
     });
 
-    const auditAll = []
-      .concat(data.unmatchedTopicEmails.map(e => ({ badge: 'ยังไม่จับคู่ (' + (rq.TOPIC_MAP[e.topic] ? rq.TOPIC_MAP[e.topic].code : e.topic) + ')', fg: 'var(--danger)', e })))
-      .concat(data.flowErrors.map(e => ({ badge: '⚠ Flow Error (ระบบอัตโนมัติ)', fg: 'var(--warn)', e })))
-      .concat(data.otherEmails.map(e => ({ badge: 'คัดออก (เมลทั่วไปนอก 3 หัวข้อ)', fg: 'var(--muted)', e })));
-
     const viewTabs = rq.TOPICS.map((t, idx) => {
       const cnt = allMatched.filter(c => c.topic === t.id).length;
-      const active = view === 'cases' && activeTopicId === t.id;
+      const active = activeTopicId === t.id;
       return {
         label: (idx + 1) + '. ' + t.label + ' (' + cnt + ')',
         bg: active ? t.color : 'transparent',
@@ -8094,13 +8069,7 @@ class Component extends DCLogic {
         shadow: active ? 'var(--shadow-sm)' : 'none',
         pick: () => this.setState({ reqTopic: t.id, reqView: 'cases', reqMonth: 'all', reqPage: 0 })
       };
-    }).concat([{
-      label: 'อีเมลคัดแยก / Error (' + auditAll.length + ')',
-      bg: view === 'audit' ? 'var(--accent)' : 'transparent',
-      fg: view === 'audit' ? '#fff' : 'var(--muted)',
-      shadow: view === 'audit' ? 'var(--shadow-sm)' : 'none',
-      pick: () => this.setState({ reqView: 'audit' })
-    }]);
+    });
 
     const activeIdx = rq.TOPICS.findIndex(t => t.id === activeTopicId);
     const activeMatchedRows = (mPick === 'all' ? activeTopicCases : activeTopicCases.filter(c => (c.completedDate || '').slice(0, 7) === mPick)).filter(c => c.emailCount > 0);
@@ -8240,11 +8209,6 @@ class Component extends DCLogic {
       };
     });
 
-    const filteredAudit = q ? auditAll.filter(a => {
-      const hay = [a.badge, a.e.subject, a.e.from, a.e.to, a.e.filename].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    }) : auditAll;
-
     return {
       busy: !!s.reqBusy, busyText: s.reqBusyText || '', hasData: true, noData: false,
       canExport: !!(data.cases.length && !s.reqBusy), metaText,
@@ -8259,8 +8223,8 @@ class Component extends DCLogic {
       toggleWindow: () => this.setState({ reqWindowOnly: !s.reqWindowOnly, reqPage: 0 }),
       search: s.reqSearch || '',
       setSearch: (e) => this.setState({ reqSearch: e.target.value, reqPage: 0 }),
-      isCasesView: view === 'cases',
-      isAuditView: view === 'audit',
+      isCasesView: true,
+      isAuditView: false,
       topicBanner,
       hasMonths: monthFilters.length > 1,
       monthFilters,
@@ -8272,14 +8236,8 @@ class Component extends DCLogic {
       noPrev: pageIdx <= 0, noNext: pageIdx >= totalPages - 1,
       prevPage: () => this.setState({ reqPage: Math.max(0, pageIdx - 1) }),
       nextPage: () => this.setState({ reqPage: Math.min(totalPages - 1, pageIdx + 1) }),
-      auditEmpty: filteredAudit.length === 0,
-      auditEmails: filteredAudit.slice(0, 120).map(a => ({
-        badge: a.badge, fg: a.fg,
-        dt: rq.fmtThaiDateTime(a.e.dtIso) || a.e.dtIso || '-',
-        filename: a.e.filename || '-',
-        subject: a.e.subject || '(ไม่มีหัวข้อ)',
-        fromTo: 'จาก: ' + (a.e.from || '-') + ' → ถึง: ' + (a.e.to || '-')
-      }))
+      auditEmpty: true,
+      auditEmails: []
     };
   }
   /* stable ref: stays mounted across re-renders while on Settings and cleanly drops its Realtime
