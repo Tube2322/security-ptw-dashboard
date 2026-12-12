@@ -21,7 +21,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <script src="./vendor/supabase.min.js"></script>
 <script src="./soc-config.js"></script>
-<script src="./soc-core.js?v=20261212a"></script>
+<script src="./soc-core.js?v=20261212b"></script>
 <script src="./kpi-core.js?v=20260920a"></script>
 <script src="./vendor/html2canvas.min.js"></script>
 <script src="./vendor/jspdf.umd.min.js"></script>
@@ -2512,11 +2512,29 @@
                   <sc-if value="{{ req.canExport }}" hint-placeholder-val="{{ false }}">
                     <button onClick="{{ req.exportExcel }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500;">⬇ ส่งออก Excel เปรียบเทียบ</button>
                   </sc-if>
+                  <sc-if value="{{ req.canSaveCloud }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ req.openSaveRound }}" disabled="{{ req.busy }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(63,191,143,0.45); background: rgba(63,191,143,0.14); color: var(--ok); cursor: pointer; font-size: 13px; font-weight: 600;">☁️ บันทึกรอบสัปดาห์ขึ้นระบบ</button>
+                  </sc-if>
                   <sc-if value="{{ req.hasData }}" hint-placeholder-val="{{ false }}">
-                    <button onClick="{{ req.clearData }}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(232,115,95,0.35); background: rgba(232,115,95,0.08); color: var(--danger); cursor: pointer; font-size: 12.5px;">ล้างข้อมูล</button>
+                    <button onClick="{{ req.clearData }}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(232,115,95,0.35); background: rgba(232,115,95,0.08); color: var(--danger); cursor: pointer; font-size: 12.5px;">ล้างแคชในเครื่อง</button>
                   </sc-if>
                 </div>
               </div>
+              <sc-if value="{{ req.save.show }}" hint-placeholder-val="{{ false }}">
+                <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(63,191,143,0.38); background: rgba(63,191,143,0.08);">
+                  <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">วันที่รอบประจำสัปดาห์
+                    <input type="date" value="{{ req.save.date }}" onChange="{{ req.save.setDate }}" style="min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px;">
+                  </label>
+                  <label style="flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">หมายเหตุรอบ (ไม่บังคับ)
+                    <input type="text" value="{{ req.save.note }}" onInput="{{ req.save.setNote }}" placeholder="เช่น ดึงประจำสัปดาห์ / ส่งหัวหน้า" style="min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px;">
+                  </label>
+                  <button onClick="{{ req.save.submit }}" disabled="{{ req.busy }}" style="min-height: 36px; padding: 0 16px; border-radius: 8px; border: none; background: var(--ok); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">ยืนยันบันทึกขึ้น Supabase</button>
+                  <button onClick="{{ req.save.close }}" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; font-size: 13px;">ยกเลิก</button>
+                </div>
+              </sc-if>
+              <sc-if value="{{ req.cloudMissing }}" hint-placeholder-val="{{ false }}">
+                <div style="padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(217,180,92,0.45); background: rgba(217,180,92,0.10); color: var(--warn); font-size: 12.5px; line-height: 1.5;">⚠ ยังไม่ได้สร้างตาราง <b>request_cases / request_rounds</b> ใน Supabase — กรุณานำไฟล์ <code>supabase/request_reconciliation.sql</code> ไปรันใน Supabase SQL Editor 1 ครั้ง เพื่อให้แอดมินทุกคนเห็นข้อมูลร่วมกันได้</div>
+              </sc-if>
               <sc-if value="{{ req.busy }}" hint-placeholder-val="{{ false }}">
                 <div style="padding: 10px 14px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); font-size: 13px; font-weight: 500;">{{ req.busyText }}</div>
               </sc-if>
@@ -2607,6 +2625,18 @@
                       <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                         <sc-for list="{{ req.monthFilters }}" as="mf" hint-placeholder-count="4">
                           <button onClick="{{ mf.pick }}" style="display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 11px; border-radius: 9px; border: 1px solid {{ mf.border }}; background: {{ mf.bg }}; color: {{ mf.fg }}; cursor: pointer; font-size: 12.5px; font-weight: 500;">{{ mf.label }}<b style="font-family: 'IBM Plex Mono', monospace;">{{ mf.count }}</b></button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ req.hasRounds }}" hint-placeholder-val="{{ false }}">
+                      <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                        <sc-for list="{{ req.roundFilters }}" as="rf" hint-placeholder-count="4">
+                          <div style="display: inline-flex; align-items: center; border-radius: 9px; border: 1px solid {{ rf.border }}; background: {{ rf.bg }}; overflow: hidden;">
+                            <button onClick="{{ rf.pick }}" style="display: inline-flex; align-items: center; gap: 6px; min-height: 31px; padding: 0 10px; border: none; background: transparent; color: {{ rf.fg }}; cursor: pointer; font-size: 12px; font-weight: 500;">{{ rf.label }}<b style="font-family: 'IBM Plex Mono', monospace;">{{ rf.count }}</b></button>
+                            <sc-if value="{{ rf.canDel }}" hint-placeholder-val="{{ false }}">
+                              <button onClick="{{ rf.del }}" title="ลบรอบนี้" style="min-height: 31px; padding: 0 7px; border: none; border-left: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; font-size: 12px;">×</button>
+                            </sc-if>
+                          </div>
                         </sc-for>
                       </div>
                     </sc-if>
@@ -3235,9 +3265,11 @@ class Component extends DCLogic {
        flips off (see setCompareToggle) means every branch below only has to check g === 'day'
        and compareOn together, never a fourth state. */
     compareOn: true,
-    reqBusy: false, reqBusyText: '', reqTopic: 'parking', reqStatus: 'matched', reqMonth: 'all', reqView: 'cases',
+    reqBusy: false, reqBusyText: '', reqTopic: 'parking', reqStatus: 'matched', reqMonth: 'all', reqRoundId: 'all', reqView: 'cases',
     reqWindowOnly: true, reqSearch: '', reqPage: 0, reqOpenId: '', reqOpenBodies: {},
     reqForms: [], reqEmails: [], reqData: null, reqCacheLoaded: false,
+    reqCloudRounds: [], reqCloudMissing: false, reqCloudLoadedCount: 0,
+    reqSaveOpen: false, reqSaveDate: '', reqSaveNote: '',
     reqDropOpen: false, reqDropLoading: false, reqDropError: '', reqDropFiles: [],
     rev: 0
   };
@@ -7775,23 +7807,46 @@ class Component extends DCLogic {
     });
   }
   async reqLoadCache() {
+    let localForms = [], localEmails = [];
     try {
       const db = await this.reqOpenDb();
-      if (!db) { this.setState({ reqCacheLoaded: true }); return; }
-      const saved = await new Promise((resolve) => {
-        const tx = db.transaction('cache', 'readonly');
-        const g = tx.objectStore('cache').get('latest');
-        g.onsuccess = () => resolve(g.result || null);
-        g.onerror = () => resolve(null);
-      });
-      db.close();
-      if (saved && ((saved.forms && saved.forms.length) || (saved.emails && saved.emails.length))) {
-        this.reqReconcile(saved.forms || [], saved.emails || []);
+      if (db) {
+        const saved = await new Promise((resolve) => {
+          const tx = db.transaction('cache', 'readonly');
+          const g = tx.objectStore('cache').get('latest');
+          g.onsuccess = () => resolve(g.result || null);
+          g.onerror = () => resolve(null);
+        });
+        db.close();
+        if (saved) { localForms = saved.forms || []; localEmails = saved.emails || []; }
       }
-      this.setState({ reqCacheLoaded: true });
-    } catch (_) {
-      this.setState({ reqCacheLoaded: true });
+    } catch (_) {}
+
+    /* Fetch shared cases & weekly rounds from Supabase so every admin sees identical history */
+    const core = this.core();
+    let cloud = { error: '', missingTable: false, rounds: [], cases: [] };
+    if (core && core.requestLoad) {
+      try { cloud = await core.requestLoad(); } catch (_) {}
     }
+    const fMap = new Map(), eMap = new Map();
+    const eKey = (e) => e.messageId || (e.subject + '|' + e.dtIso + '|' + e.from + '|' + (e.body || '').slice(0, 60));
+    (cloud.cases || []).forEach(row => {
+      if (row.form_data && row.form_data.topic) fMap.set(row.case_key, Object.assign({}, row.form_data, { topic: row.topic, id: Number(row.form_id) || row.form_id }));
+      (row.emails || []).forEach(em => eMap.set(eKey(em), em));
+    });
+    localForms.forEach(f => fMap.set(f.topic + ':' + f.id, f));
+    localEmails.forEach(e => eMap.set(eKey(e), e));
+    const mergedForms = Array.from(fMap.values());
+    const mergedEmails = Array.from(eMap.values());
+    if (mergedForms.length || mergedEmails.length) {
+      this.reqReconcile(mergedForms, mergedEmails);
+    }
+    this.setState({
+      reqCacheLoaded: true,
+      reqCloudRounds: cloud.rounds || [],
+      reqCloudMissing: !!cloud.missingTable,
+      reqCloudLoadedCount: (cloud.cases || []).length
+    });
   }
   async reqSaveCache(forms, emails) {
     try {
@@ -7812,6 +7867,81 @@ class Component extends DCLogic {
     const data = rq.reconcileRequests(forms, emails);
     this.setState({ reqForms: forms, reqEmails: emails, reqData: data, reqPage: 0 });
   }
+  reqOpenSaveRound = () => {
+    const d = this.state.reqData;
+    const latest = d && d.emailRange && d.emailRange.to ? d.emailRange.to.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    this.setState({ reqSaveOpen: true, reqSaveDate: this.state.reqSaveDate || latest });
+  };
+  reqSaveCloudRound = async () => {
+    const core = this.core(), d = this.state.reqData;
+    if (!core || !core.requestSaveRound || !d) return;
+    const matched = (d.cases || []).filter(c => c.emailCount > 0);
+    if (!matched.length) { this.flash('ยังไม่มีเคสที่มีอีเมลคู่สำหรับบันทึก', 'var(--warn)'); return; }
+    const roundDate = this.state.reqSaveDate || new Date().toISOString().slice(0, 10);
+    const roundMonth = roundDate.slice(0, 7);
+    const monthMatched = matched.filter(c => (c.completedDate || '').slice(0, 7) === roundMonth);
+    const statCases = monthMatched.length ? monthMatched : matched;
+    const stats = { totalMatched: statCases.length, emailCount: statCases.reduce((n, c) => n + c.emailCount, 0) };
+    ['parking', 'acc', 'cctv'].forEach(tp => {
+      const sub = statCases.filter(c => c.topic === tp);
+      stats[tp] = { matched: sub.length, approved: sub.filter(c => c.status === 'approved').length };
+    });
+    const slimCases = matched.map(c => {
+      const formCopy = Object.assign({}, c);
+      delete formCopy.emails; delete formCopy.steps; delete formCopy.status; delete formCopy.hasBounce;
+      delete formCopy.inEmailWindow; delete formCopy.rejectNote; delete formCopy.emailCount;
+      delete formCopy.lastEmailIso; delete formCopy.lastEmailSubj;
+      return {
+        case_key: c.topic + ':' + c.id,
+        topic: c.topic,
+        form_id: String(c.id),
+        completed_date: c.completedDate || null,
+        completed_month: (c.completedDate || '').slice(0, 7),
+        completed_iso: c.completedIso || '',
+        completed_ms: Number.isFinite(c.completedMs) ? c.completedMs : null,
+        status: c.status || 'no_email',
+        has_bounce: !!c.hasBounce,
+        email_count: c.emailCount || 0,
+        form_data: formCopy,
+        steps: c.steps || [],
+        emails: (c.emails || []).map(em => ({
+          filename: em.filename, messageId: em.messageId, subject: em.subject,
+          from: em.from, to: em.to, dtMs: em.dtMs, dtIso: em.dtIso, date: em.date,
+          kind: em.kind, outcome: em.outcome, steps: em.steps, extracted: em.extracted,
+          body: String(em.body || '').slice(0, 1500)
+        }))
+      };
+    });
+    this.setState({ reqBusy: true, reqBusyText: 'กำลังบันทึก ' + matched.length + ' เคส + รอบสัปดาห์ขึ้น Supabase…', reqSaveOpen: false });
+    const res = await core.requestSaveRound({
+      roundDate, note: this.state.reqSaveNote || '',
+      cases: slimCases, stats, caseKeys: statCases.map(c => c.topic + ':' + c.id)
+    });
+    if (res && res.error) {
+      this.setState({ reqBusy: false, reqBusyText: '' });
+      this.flash('บันทึกขึ้น Supabase ไม่สำเร็จ: ' + res.error, 'var(--danger)');
+      return;
+    }
+    const cloud = await core.requestLoad();
+    this.setState({
+      reqBusy: false, reqBusyText: '', reqSaveNote: '',
+      reqCloudRounds: (cloud && cloud.rounds) || this.state.reqCloudRounds,
+      reqCloudMissing: !!(cloud && cloud.missingTable),
+      reqCloudLoadedCount: matched.length,
+      reqMonth: roundMonth, reqRoundId: res && res.round ? res.round.id : 'all'
+    });
+    this.flash('✓ บันทึกรอบประจำสัปดาห์ขึ้น Supabase แล้ว (' + matched.length + ' เคส)');
+  };
+  reqDeleteCloudRound = async (round) => {
+    const core = this.core();
+    if (!core || !core.requestDeleteRound || !round) return;
+    if (!window.confirm('ลบบันทึกรอบวันที่ ' + round.round_date + ' ออกจากตารางรอบหรือไม่? (เคสคำขอยังคงอยู่ในระบบ)')) return;
+    const err = await core.requestDeleteRound(round.id);
+    if (err) { this.flash('ลบรอบไม่สำเร็จ: ' + err, 'var(--danger)'); return; }
+    const nextRounds = (this.state.reqCloudRounds || []).filter(r => r.id !== round.id);
+    this.setState({ reqCloudRounds: nextRounds, reqRoundId: this.state.reqRoundId === round.id ? 'all' : this.state.reqRoundId });
+    this.flash('ลบรอบประจำสัปดาห์แล้ว');
+  };
   reqClear = async () => {
     this.setState({ reqForms: [], reqEmails: [], reqData: null, reqOpenId: '', reqOpenBodies: {}, reqPage: 0 });
     await this.reqSaveCache([], []);
@@ -7972,14 +8102,27 @@ class Component extends DCLogic {
       close: () => this.setState({ reqDropOpen: false })
     };
 
+    const isAdmin = !!(this.core() && this.core().auth && this.core().auth.isAdmin());
+    const saveObj = {
+      show: !!(s.reqSaveOpen && hasData && isAdmin),
+      date: s.reqSaveDate || '',
+      note: s.reqSaveNote || '',
+      setDate: (e) => this.setState({ reqSaveDate: e.target.value }),
+      setNote: (e) => this.setState({ reqSaveNote: e.target.value }),
+      submit: this.reqSaveCloudRound,
+      close: () => this.setState({ reqSaveOpen: false })
+    };
     const emptyRes = {
       busy: !!s.reqBusy, busyText: s.reqBusyText || '', hasData, noData: !hasData,
-      canExport: !!(data && data.cases.length && !s.reqBusy), metaText: '',
+      canExport: !!(data && data.cases.length && !s.reqBusy),
+      canSaveCloud: !!(data && data.cases.some(c => c.emailCount > 0) && isAdmin && !s.reqCloudMissing),
+      cloudMissing: !!s.reqCloudMissing,
+      openSaveRound: this.reqOpenSaveRound, save: saveObj, metaText: '',
       pickFiles: (e) => this.reqPickFiles(e.target.files, e.target),
       openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
       topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '',
       toggleWindow: () => {}, search: s.reqSearch || '', setSearch: () => {},
-      isCasesView: true, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: true, cases: [],
+      isCasesView: true, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], hasRounds: false, roundFilters: [], statusFilters: [], casesEmpty: true, cases: [],
       hasPager: false, pageInfo: '', noPrev: true, noNext: true, prevPage: () => {}, nextPage: () => {},
       auditEmpty: true, auditEmails: []
     };
@@ -7990,7 +8133,7 @@ class Component extends DCLogic {
     const totalMatchedEmails = data.cases.reduce((acc, c) => acc + (c.emailCount || 0), 0);
     const metaText = 'MS Forms: ' + data.cases.length + ' คำขอ · อีเมลที่จับคู่ได้: ' + totalMatchedEmails + ' ฉบับ'
       + (range ? (' · ช่วงอีเมล: ' + rq.fmtThaiDateTime(range.from) + ' ถึง ' + rq.fmtThaiDateTime(range.to)) : '')
-      + ' · 💾 แคชในเบราว์เซอร์ (IndexedDB)';
+      + ((s.reqCloudLoadedCount || (s.reqCloudRounds || []).length) ? (' · ☁️ ซิงก์ Supabase (' + (s.reqCloudRounds || []).length + ' รอบสัปดาห์)') : ' · 💾 แคชในเบราว์เซอร์ (IndexedDB)');
 
     const winFiltered = s.reqWindowOnly && range
       ? data.cases.filter(c => c.inEmailWindow || c.emailCount > 0)
@@ -8022,9 +8165,43 @@ class Component extends DCLogic {
         border: active ? 'var(--accent-line)' : 'var(--line)',
         bg: active ? 'var(--accent-soft)' : 'var(--panel)',
         fg: active ? 'var(--accent)' : 'var(--text)',
-        pick: () => this.setState({ reqMonth: m.id, reqPage: 0 })
+        pick: () => this.setState({ reqMonth: m.id, reqRoundId: 'all', reqPage: 0 })
       };
     });
+
+    /* Weekly rounds numbered ครั้งที่ 1, 2, 3, 4 within each month (matching CCTV Weekly Check) */
+    const rawRounds = (s.reqCloudRounds || []).slice().sort((a, b) => (a.round_date < b.round_date ? -1 : a.round_date > b.round_date ? 1 : 0));
+    const perMonthNo = {};
+    const numberedRounds = rawRounds.map(r => {
+      perMonthNo[r.round_month] = (perMonthNo[r.round_month] || 0) + 1;
+      return Object.assign({}, r, { roundNo: perMonthNo[r.round_month] });
+    });
+    const visibleRounds = mPick === 'all' ? numberedRounds : numberedRounds.filter(r => r.round_month === mPick);
+    const roundPick = visibleRounds.some(r => r.id === s.reqRoundId) ? s.reqRoundId : 'all';
+    const pickedRoundObj = roundPick === 'all' ? null : visibleRounds.find(r => r.id === roundPick);
+    const pickedRoundSet = pickedRoundObj && Array.isArray(pickedRoundObj.case_keys) ? new Set(pickedRoundObj.case_keys) : null;
+    const roundFilters = visibleRounds.length ? [
+      { id: 'all', label: 'ทุกรอบในเดือน', count: mPick === 'all' ? monthScope.length : monthScope.filter(c => (c.completedDate || '').slice(0, 7) === mPick), canDel: false, del: () => {} }
+    ].concat(visibleRounds.map(r => {
+      const ks = new Set(Array.isArray(r.case_keys) ? r.case_keys : []);
+      const topicCnt = activeTopicCases.filter(c => ks.has(c.topic + ':' + c.id) && matchSt(c, stPick)).length;
+      return {
+        id: r.id,
+        label: 'ครั้งที่ ' + r.roundNo + ' · ' + rq.fmtThaiDateTime(r.round_date) + (r.note ? (' (' + r.note + ')') : ''),
+        count: topicCnt,
+        canDel: isAdmin,
+        del: () => this.reqDeleteCloudRound(r)
+      };
+    })).map(rf => {
+      const active = roundPick === rf.id;
+      return {
+        label: rf.label, count: rf.count, canDel: rf.canDel, del: rf.del,
+        border: active ? 'var(--accent-line)' : 'var(--line)',
+        bg: active ? 'var(--accent-soft)' : 'var(--panel)',
+        fg: active ? 'var(--accent)' : 'var(--text)',
+        pick: () => this.setState({ reqRoundId: rf.id, reqPage: 0 })
+      };
+    }) : [];
 
     const cardCases = mPick === 'all' ? winFiltered : winFiltered.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
     const topicCards = rq.TOPICS.map((t, idx) => {
@@ -8081,7 +8258,8 @@ class Component extends DCLogic {
     };
 
     const q = String(s.reqSearch || '').trim().toLowerCase();
-    const byTopic = mPick === 'all' ? activeTopicCases : activeTopicCases.filter(c => (c.completedDate || '').slice(0, 7) === mPick);
+    const byTopic = (mPick === 'all' ? activeTopicCases : activeTopicCases.filter(c => (c.completedDate || '').slice(0, 7) === mPick))
+      .filter(c => !pickedRoundSet || pickedRoundSet.has(c.topic + ':' + c.id));
     const byQuery = q ? byTopic.filter(c => {
       const hay = [c.id, c.reqName, c.reqEmail, c.visitor, c.plate, c.doors, c.location, c.purpose, c.details, c.reason, c.dept, c.lastEmailSubj, c.rejectNote]
         .filter(Boolean).join(' ').toLowerCase();
@@ -8211,7 +8389,10 @@ class Component extends DCLogic {
 
     return {
       busy: !!s.reqBusy, busyText: s.reqBusyText || '', hasData: true, noData: false,
-      canExport: !!(data.cases.length && !s.reqBusy), metaText,
+      canExport: !!(data.cases.length && !s.reqBusy),
+      canSaveCloud: !!(data.cases.some(c => c.emailCount > 0) && isAdmin && !s.reqCloudMissing),
+      cloudMissing: !!s.reqCloudMissing,
+      openSaveRound: this.reqOpenSaveRound, save: saveObj, metaText,
       pickFiles: (e) => this.reqPickFiles(e.target.files, e.target),
       openDrop: this.reqOpenDrop, exportExcel: this.reqExportExcel, clearData: this.reqClear, drop,
       topicCards, viewTabs,
@@ -8228,6 +8409,8 @@ class Component extends DCLogic {
       topicBanner,
       hasMonths: monthFilters.length > 1,
       monthFilters,
+      hasRounds: roundFilters.length > 1,
+      roundFilters,
       statusFilters,
       casesEmpty: filteredCases.length === 0,
       cases,
@@ -9055,7 +9238,7 @@ class Component extends DCLogic {
       isRepairs: page === 'repairs',
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
-      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
+      req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, canSaveCloud: false, cloudMissing: false, save: { show: false, date: '', note: '' }, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], hasRounds: false, roundFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
       isKpi: page === 'kpi',
