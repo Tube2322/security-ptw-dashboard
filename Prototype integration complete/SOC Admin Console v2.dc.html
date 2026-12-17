@@ -8205,7 +8205,7 @@ class Component extends DCLogic {
         const maxW = 277, maxH = 190;
         const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
         const w = canvas.width * ratio, h = canvas.height * ratio;
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (297 - w) / 2, (210 - h) / 2, w, h);
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', (297 - w) / 2, (210 - h) / 2, w, h);
         pdf.save(fileBase + '.pdf');
         this.flash('✓ ส่งออก PDF KPI รปภ. แล้ว');
       }
@@ -8250,7 +8250,7 @@ class Component extends DCLogic {
 
     const stats = [
       { label: 'คะแนนรวมเดือน ' + g.MONTHS[m - 1], value: curEv.filled ? (curEv.totalScore + ' / ' + curEv.totalMax) : '—', sub: 'กรอกแล้ว ' + curEv.filled + ' / 7 ข้อ', fg: 'var(--text)' },
-      { label: 'ภาพรวมเดือน ' + g.MONTHS[m - 1], value: curEv.pctText, sub: 'คิดจากคะแนนเต็ม 700', fg: curEv.pct == null ? 'var(--dim)' : curEv.pct >= 85 ? 'var(--ok)' : 'var(--warn)' },
+      { label: 'ภาพรวมเดือน ' + g.MONTHS[m - 1], value: curEv.pctText, sub: (curEv.filled > 0 && curEv.filled < 7) ? ('ชั่วคราวจาก ' + curEv.filled + ' / 7 ข้อ (ครบ 7 ข้อคิดจาก 700)') : 'คิดจากคะแนนเต็ม 700', fg: curEv.pct == null ? 'var(--dim)' : curEv.pct >= 85 ? 'var(--ok)' : 'var(--warn)' },
       { label: 'ได้เต็ม 100 เดือนนี้', value: fullCount + ' / 7', sub: 'หัวข้อที่ไม่ถูกหักคะแนน', fg: 'var(--accent)' },
       { label: 'เฉลี่ยทั้งปี ' + (y + 543), value: yrEv.avgPctText, sub: 'มีข้อมูลแล้ว ' + yrEv.activeMonths + ' / 12 เดือน', fg: 'var(--ok)' }
     ];
