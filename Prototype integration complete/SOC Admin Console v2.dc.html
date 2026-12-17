@@ -2780,11 +2780,8 @@
               <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
                 <div>
                   <div style="font-size: 15px; font-weight: 700;">บันทึก &amp; คำนวณคะแนนประจำเดือน {{ gk.monthLabel }}</div>
-                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">กรอกตัวเลขตามเหตุการณ์จริง ระบบตัดคะแนนให้อัตโนมัติทันที</div>
+                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">กรอกตัวเลขตามเหตุการณ์จริง ระบบตัดคะแนนและบันทึกให้อัตโนมัติทันที</div>
                 </div>
-                <sc-if value="{{ gk.canEdit }}" hint-placeholder-val="{{ false }}">
-                  <button onClick="{{ gk.saveMonth }}" disabled="{{ gk.busy }}" style="height: 38px; padding: 0 18px; border-radius: 10px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">{{ gk.saveLabel }}</button>
-                </sc-if>
               </div>
 
               <div style="display: flex; flex-direction: column; gap: 9px;">
@@ -8326,20 +8323,6 @@ class Component extends DCLogic {
     }
     if (!silent) this.flash('✓ บันทึก KPI รปภ. เดือน ' + g.MONTHS[m - 1] + ' ' + (y + 543) + ' แล้ว');
   }
-  gkSaveMonth = async () => {
-    clearTimeout(this._gkAutoTimer);
-    const g = window.SOCGuardKpi, s = this.state;
-    if (!g) return;
-    const y = Number(s.gkYear), m = Number(s.gkMonth);
-    const keep = (s.gkRows || []).filter(r => Number(r.month) !== m);
-    g.DEFS.forEach(def => {
-      const raw = (s.gkDraft || {})[def.no];
-      if (raw !== '' && raw != null) keep.push({ year: y, item_no: def.no, month: m, input_val: Math.max(0, Math.floor(Number(raw) || 0)), note: '' });
-    });
-    try { localStorage.setItem(this.gkLocalKey(y), JSON.stringify(keep)); } catch (_) {}
-    this.setState({ gkRows: keep });
-    await this.gkPersistMonth(y, m, s.gkDraft, false);
-  };
   gkExportExcel = async () => {
     const g = window.SOCGuardKpi, s = this.state;
     if (!g || !window.ExcelJS) return;
@@ -8404,7 +8387,7 @@ class Component extends DCLogic {
   buildGuardKpi() {
     const g = window.SOCGuardKpi, s = this.state, core = this.core();
     const canEdit = !!(core && core.auth && core.auth.isAdmin());
-    if (!g) return { year: String(s.gkYear), yearTh: String(s.gkYear + 543), month: String(s.gkMonth), monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, saveLabel: '', stats: [], items: [], matrixCols: [], matrixRows: [], cn: { monthLabel: '', toggleLabel: '', toggleAll: () => {}, exportExcel: () => {}, save: () => {}, saveLabel: '', busy: false, activeCount: 0, shortageTotal: 0, golfTotal: 0, guardTotal: 0, totalCnText: '0.00', emptyDays: true, hasDays: false, dayRows: [], cnRows: [], notes: '', setNotes: () => {} } };
+    if (!g) return { year: String(s.gkYear), yearTh: String(s.gkYear + 543), month: String(s.gkMonth), monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, stats: [], items: [], matrixCols: [], matrixRows: [], cn: { monthLabel: '', toggleLabel: '', toggleAll: () => {}, exportExcel: () => {}, save: () => {}, saveLabel: '', busy: false, activeCount: 0, shortageTotal: 0, golfTotal: 0, guardTotal: 0, totalCnText: '0.00', emptyDays: true, hasDays: false, dayRows: [], cnRows: [], notes: '', setNotes: () => {} } };
     const y = Number(s.gkYear), m = Number(s.gkMonth);
     const yrEv = g.evalYearAll(s.gkRows);
     const curEv = g.evalMonthAll(Object.fromEntries(g.DEFS.map(def => {
@@ -8499,8 +8482,6 @@ class Component extends DCLogic {
       exportExcel: this.gkExportExcel,
       exportPdf: () => this.gkExportVisual('pdf'),
       exportPng: () => this.gkExportVisual('png'),
-      saveMonth: this.gkSaveMonth,
-      saveLabel: s.gkBusy ? 'กำลังบันทึก…' : ('💾 บันทึกเดือน ' + g.MONTHS[m - 1]),
       missingTable: !!s.gkMissingTable,
       busy: !!s.gkBusy,
       canEdit, readOnly: !canEdit,
@@ -9872,7 +9853,7 @@ class Component extends DCLogic {
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
       isGuardKpi: page === 'guardkpi',
-      gk: page === 'guardkpi' ? this.buildGuardKpi() : { year: '2026', yearTh: '2569', month: '1', monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, saveLabel: '', stats: [], items: [], matrixCols: [], matrixRows: [] },
+      gk: page === 'guardkpi' ? this.buildGuardKpi() : { year: '2026', yearTh: '2569', month: '1', monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, stats: [], items: [], matrixCols: [], matrixRows: [] },
       req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, canSaveCloud: false, cloudMissing: false, save: { show: false, date: '', note: '' }, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], hasRounds: false, roundFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
