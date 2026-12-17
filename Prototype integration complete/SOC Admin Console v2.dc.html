@@ -2862,14 +2862,11 @@
               <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
                 <div>
                   <b style="font-size: 14.5px;">รายละเอียดขาดจุดรายวัน &amp; ค่าปรับ CN · เดือน {{ gk.cn.monthLabel }}</b>
-                  <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">แสดงข้อมูลรายวันและค่าปรับ CN ของเดือนที่เลือกจากตารางด้านบน (แยกจากคะแนน KPI 7 ข้อ)</div>
+                  <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">แสดงข้อมูลรายวันและค่าปรับ CN ของเดือนที่เลือกจากตารางด้านบน · กรอกแล้วบันทึกให้อัตโนมัติทันที (แยกจากคะแนน KPI 7 ข้อ)</div>
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                   <button onClick="{{ gk.cn.toggleAll }}" style="min-height: 34px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500;">{{ gk.cn.toggleLabel }}</button>
                   <button onClick="{{ gk.cn.exportExcel }}" disabled="{{ gk.cn.busy }}" style="min-height: 34px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500;">📊 Excel CN</button>
-                  <sc-if value="{{ gk.canEdit }}" hint-placeholder-val="{{ false }}">
-                    <button onClick="{{ gk.cn.save }}" disabled="{{ gk.cn.busy }}" style="min-height: 34px; padding: 0 14px; border-radius: 8px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-size: 12.5px; font-weight: 600;">{{ gk.cn.saveLabel }}</button>
-                  </sc-if>
                 </div>
               </div>
 
@@ -8211,6 +8208,14 @@ class Component extends DCLogic {
       this.setState({ gkCnBusy: false });
     }
   }
+  gkCnScheduleSave(dailyList, monthlyObj) {
+    const y = Number(this.state.gkYear), m = Number(this.state.gkMonth);
+    const active = (dailyList || []).filter(r => ((Number(r.day_golf) || 0) + (Number(r.day_guard) || 0) + (Number(r.night_golf) || 0) + (Number(r.night_guard) || 0)) > 0 || String(r.note || '').trim());
+    const monthly = Object.assign({ phone_cnt: 0, uniform_cnt: 0, sleep_cnt: 0, complaint_cnt: 0, notes: '' }, monthlyObj || {});
+    try { localStorage.setItem(this.gkCnLocalKey(y, m), JSON.stringify({ daily: active, monthly })); } catch (_) {}
+    clearTimeout(this._gkCnAutoTimer);
+    this._gkCnAutoTimer = setTimeout(() => this.gkCnPersist(y, m, dailyList, monthly, true), 900);
+  }
   gkCnSetDay(dayDate, field, value) {
     const list = (this.state.gkCnDaily || []).slice();
     const idx = list.findIndex(r => String(r.day_date).slice(0, 10) === dayDate);
@@ -8218,12 +8223,13 @@ class Component extends DCLogic {
     cur[field] = field === 'note' ? value : Math.max(0, Math.floor(Number(value) || 0));
     if (idx >= 0) list[idx] = cur; else list.push(cur);
     this.setState({ gkCnDaily: list });
+    this.gkCnScheduleSave(list, this.state.gkCnMonthly);
   }
-  gkCnSave = async () => {
-    const s = this.state, core = this.core(), y = Number(s.gkYear), m = Number(s.gkMonth);
+  async gkCnPersist(y, m, dailyList, monthlyObj, silent) {
+    const core = this.core();
     const active = [], clearDates = [];
     const daysInMonth = new Date(y, m, 0).getDate();
-    const byDate = Object.fromEntries((s.gkCnDaily || []).map(r => [String(r.day_date).slice(0, 10), r]));
+    const byDate = Object.fromEntries((dailyList || []).map(r => [String(r.day_date).slice(0, 10), r]));
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
       const r = byDate[iso];
@@ -8231,17 +8237,16 @@ class Component extends DCLogic {
       if (r && (tot > 0 || String(r.note || '').trim())) active.push(r);
       else clearDates.push(iso);
     }
-    const monthly = Object.assign({ phone_cnt: 0, uniform_cnt: 0, sleep_cnt: 0, complaint_cnt: 0, notes: '' }, s.gkCnMonthly || {});
+    const monthly = Object.assign({ phone_cnt: 0, uniform_cnt: 0, sleep_cnt: 0, complaint_cnt: 0, notes: '' }, monthlyObj || {});
     try { localStorage.setItem(this.gkCnLocalKey(y, m), JSON.stringify({ daily: active, monthly })); } catch (_) {}
-    this.setState({ gkCnDaily: active });
     if (core && core.auth.isAdmin() && core.guardCnSave) {
-      this.setState({ gkCnBusy: true });
+      if (!silent) this.setState({ gkCnBusy: true });
       const err = await core.guardCnSave(y, m, active, monthly, clearDates);
-      this.setState({ gkCnBusy: false });
+      if (!silent) this.setState({ gkCnBusy: false });
       if (err) { this.flash('บันทึก CN ขึ้น Supabase ไม่สำเร็จ (เก็บในเครื่องแล้ว): ' + err, 'var(--warn)'); return; }
     }
-    this.flash('✓ บันทึกข้อมูลขาดจุด & CN เดือน ' + (window.SOCGuardKpi ? window.SOCGuardKpi.MONTHS[m - 1] : m) + ' ' + (y + 543) + ' แล้ว');
-  };
+    if (!silent) this.flash('✓ บันทึกข้อมูลขาดจุด & CN เดือน ' + (window.SOCGuardKpi ? window.SOCGuardKpi.MONTHS[m - 1] : m) + ' ' + (y + 543) + ' แล้ว');
+  }
   gkCnExportExcel = async () => {
     const g = window.SOCGuardKpi, s = this.state;
     if (!g || !window.ExcelJS) return;
@@ -8522,6 +8527,7 @@ class Component extends DCLogic {
           const next = Object.assign({ phone_cnt: 0, uniform_cnt: 0, sleep_cnt: 0, complaint_cnt: 0, notes: '' }, this.state.gkCnMonthly || {});
           next[it.key] = Math.max(0, Math.floor(Number(e.target.value) || 0));
           this.setState({ gkCnMonthly: next });
+          this.gkCnScheduleSave(this.state.gkCnDaily, next);
         },
         rateText: it.rate != null ? fmtMoney(it.rate) : '—',
         amtText: fmtMoney(it.amount),
@@ -8535,8 +8541,6 @@ class Component extends DCLogic {
       toggleLabel: s.gkCnShowAll ? ('เฉพาะวันที่มีขาดจุด (' + ev.activeDays.length + ')') : ('แสดง/กรอกครบ ' + ev.days.length + ' วัน'),
       toggleAll: () => this.setState({ gkCnShowAll: !this.state.gkCnShowAll }),
       exportExcel: this.gkCnExportExcel,
-      save: this.gkCnSave,
-      saveLabel: s.gkCnBusy ? 'กำลังบันทึก…' : ('💾 บันทึก CN ' + g.MONTHS[m - 1]),
       busy: !!s.gkCnBusy,
       activeCount: ev.activeDays.length,
       shortageTotal: ev.shortageTotal,
@@ -8551,6 +8555,7 @@ class Component extends DCLogic {
         const next = Object.assign({ phone_cnt: 0, uniform_cnt: 0, sleep_cnt: 0, complaint_cnt: 0, notes: '' }, this.state.gkCnMonthly || {});
         next.notes = e.target.value;
         this.setState({ gkCnMonthly: next });
+        this.gkCnScheduleSave(this.state.gkCnDaily, next);
       }
     };
   }
