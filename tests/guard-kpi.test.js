@@ -50,4 +50,13 @@ test('buildWorkbook writes 8-row Guard KPI sheet with overall percentage row', (
   assert.strictEqual(written, 8);
   assert.strictEqual(wb.worksheets[0].name, 'KPI รปภ. 2569');
   assert.strictEqual(wb.worksheets[0].getRow(10).getCell(4).value, '78.57%');
+  assert.strictEqual(wb.worksheets[0].getRow(2).getCell(16).value, 'เฉลี่ย');
+});
+
+test('buildReportHtml renders minimalist 8-row Guard KPI report with averages and rules', () => {
+  const html = G.buildReportHtml({ year: 2026, rows: G.seedRows(2026), printedAt: '17/12/2569' });
+  assert.ok(html.includes('แบบประเมิน KPI ควบคุมคุณภาพการให้บริการงานรักษาความปลอดภัย'));
+  assert.ok(html.includes('78.57%'));
+  assert.ok(html.includes('86.79%') || html.includes('เฉลี่ยทั้งปี'));
+  assert.ok(html.includes('ขาด 1 นาย'));
 });

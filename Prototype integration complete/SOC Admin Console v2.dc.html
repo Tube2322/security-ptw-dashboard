@@ -34,7 +34,7 @@
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
 <script src="./soc-requests.js?v=20261212d"></script>
-<script src="./soc-guard-kpi.js?v=20261217a"></script>
+<script src="./soc-guard-kpi.js?v=20261217b"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2820,11 +2820,18 @@
 
             <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; display: flex; flex-direction: column; gap: 10px; min-width: 0;">
               <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
-                <b style="font-size: 14.5px;">ตารางสรุปคะแนน KPI รปภ. ประจำปี {{ gk.yearTh }} (คลิกเดือนเพื่อแก้ไข)</b>
-                <span style="font-size: 12px; color: var(--muted);">เต็มข้อละ 100 · ภาพรวม = ผลรวม 7 ข้อ ÷ 700</span>
+                <div>
+                  <b style="font-size: 14.5px;">ตารางสรุปคะแนน KPI รปภ. ประจำปี {{ gk.yearTh }} (คลิกเดือนเพื่อแก้ไข)</b>
+                  <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">เต็มข้อละ 100 · ภาพรวม = ผลรวม 7 ข้อ ÷ 700</div>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                  <button onClick="{{ gk.exportExcel }}" disabled="{{ gk.busy }}" style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12.5px; font-weight: 500;">📊 Excel</button>
+                  <button onClick="{{ gk.exportPdf }}" disabled="{{ gk.busy }}" style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 12.5px; font-weight: 600;">📄 PDF</button>
+                  <button onClick="{{ gk.exportPng }}" disabled="{{ gk.busy }}" style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12.5px; font-weight: 500;">🖼 ภาพ PNG</button>
+                </div>
               </div>
               <div style="overflow-x: auto;">
-                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 780px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 820px;">
                   <thead>
                     <tr style="border-bottom: 1px solid var(--line-2); color: var(--dim); font-size: 11.5px;">
                       <th style="padding: 8px 6px; text-align: center; width: 40px;">No.</th>
@@ -2835,6 +2842,7 @@
                           <button onClick="{{ mc.pick }}" style="padding: 4px 7px; border-radius: 7px; border: 1px solid {{ mc.border }}; background: {{ mc.bg }}; color: {{ mc.fg }}; cursor: pointer; font-size: 11.5px; font-weight: 600;">{{ mc.label }}</button>
                         </th>
                       </sc-for>
+                      <th style="padding: 8px 6px; text-align: center; width: 64px;">เฉลี่ย</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2846,6 +2854,7 @@
                         <sc-for list="{{ mr.cells }}" as="cl" hint-placeholder-count="12">
                           <td style="padding: 8px 4px; text-align: center; font-family: 'IBM Plex Mono', monospace; color: {{ cl.fg }}; font-weight: {{ cl.fw }};">{{ cl.text }}</td>
                         </sc-for>
+                        <td style="padding: 8px 6px; text-align: center; font-family: 'IBM Plex Mono', monospace; color: {{ mr.avgFg }}; font-weight: 700;">{{ mr.avg }}</td>
                       </tr>
                     </sc-for>
                   </tbody>
@@ -8170,6 +8179,43 @@ class Component extends DCLogic {
       this.flash('ส่งออก Excel ไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
     }
   };
+  gkExportVisual = async (format) => {
+    const g = window.SOCGuardKpi, s = this.state;
+    if (!g || !window.html2canvas) { this.flash('ไลบรารีสร้างภาพยังโหลดไม่เสร็จ กรุณาลองใหม่', 'var(--warn)'); return; }
+    if (format === 'pdf' && !(window.jspdf && window.jspdf.jsPDF)) { this.flash('ไลบรารีสร้าง PDF ยังโหลดไม่เสร็จ กรุณาลองใหม่', 'var(--warn)'); return; }
+    this.setState({ gkBusy: true });
+    let wrap = null;
+    try {
+      wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;left:-99999px;top:0;z-index:-1;background:#ffffff;';
+      wrap.innerHTML = g.buildReportHtml({ year: s.gkYear, rows: s.gkRows });
+      document.body.appendChild(wrap);
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const canvas = await window.html2canvas(wrap.firstElementChild, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+      const fileBase = 'KPI_รปภ_' + (Number(s.gkYear) + 543);
+      if (format === 'png') {
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = fileBase + '.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        this.flash('✓ ส่งออกภาพ PNG KPI รปภ. แล้ว');
+      } else {
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF('l', 'mm', 'a4');
+        const maxW = 277, maxH = 190;
+        const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+        const w = canvas.width * ratio, h = canvas.height * ratio;
+        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (297 - w) / 2, (210 - h) / 2, w, h);
+        pdf.save(fileBase + '.pdf');
+        this.flash('✓ ส่งออก PDF KPI รปภ. แล้ว');
+      }
+    } catch (e) {
+      this.flash('ส่งออกรายงานไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
+    } finally {
+      if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      this.setState({ gkBusy: false });
+    }
+  };
   buildGuardKpi() {
     const g = window.SOCGuardKpi, s = this.state, core = this.core();
     const canEdit = !!(core && core.auth && core.auth.isAdmin());
@@ -8219,23 +8265,31 @@ class Component extends DCLogic {
         pick: () => this.gkSelectMonth(mo)
       };
     });
-    const matrixRows = g.DEFS.map((d, dIdx) => ({
-      no: String(d.no), name: d.name, full: '100', rowBg: 'transparent', rowWeight: '400',
-      cells: yrEv.months.map(mr => {
+    const matrixRows = g.DEFS.map((d, dIdx) => {
+      let sum = 0, cnt = 0;
+      const cells = yrEv.months.map(mr => {
         const ev = mr.items[dIdx].eval;
+        if (ev.hasValue) { sum += ev.score; cnt++; }
         return {
           text: ev.hasValue ? String(ev.score) : '—',
           fg: ev.hasValue ? toneColor(ev.tone) : 'var(--dim)',
           fw: ev.hasValue && ev.score < 100 ? '700' : '500'
         };
-      })
-    })).concat([{
+      });
+      const avg = cnt ? (Math.round((sum / cnt) * 10) / 10) : null;
+      return {
+        no: String(d.no), name: d.name, full: '100', rowBg: 'transparent', rowWeight: '400',
+        cells, avg: avg != null ? String(avg) : '—', avgFg: avg == null ? 'var(--dim)' : avg >= 85 ? 'var(--ok)' : 'var(--warn)'
+      };
+    }).concat([{
       no: '8', name: 'ภาพรวมการประเมินคุณภาพให้บริการ', full: '100%', rowBg: 'var(--panel-2)', rowWeight: '700',
       cells: yrEv.months.map(mr => ({
         text: mr.pctText,
         fg: mr.pct == null ? 'var(--dim)' : mr.pct >= 85 ? 'var(--ok)' : 'var(--warn)',
         fw: '700'
-      }))
+      })),
+      avg: yrEv.avgPctText,
+      avgFg: yrEv.avgPct == null ? 'var(--dim)' : yrEv.avgPct >= 85 ? 'var(--ok)' : 'var(--warn)'
     }]);
 
     return {
@@ -8247,6 +8301,8 @@ class Component extends DCLogic {
       canSeed: y === 2026 && !(s.gkRows || []).length && canEdit,
       importSeed: this.gkImportSeed,
       exportExcel: this.gkExportExcel,
+      exportPdf: () => this.gkExportVisual('pdf'),
+      exportPng: () => this.gkExportVisual('png'),
       saveMonth: this.gkSaveMonth,
       saveLabel: s.gkBusy ? 'กำลังบันทึก…' : ('💾 บันทึกเดือน ' + g.MONTHS[m - 1]),
       missingTable: !!s.gkMissingTable,
