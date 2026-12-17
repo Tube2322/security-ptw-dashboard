@@ -966,6 +966,62 @@
       return sb.from('guard_kpi_entries').delete().match({ year: Number(year), item_no: Number(itemNo), month: Number(month) })
         .then(function (res) { return res.error ? res.error.message : ''; });
     },
+    /* Guard Contractor Daily Shortages & CN Deductions (guard_cn_daily + guard_cn_monthly) */
+    guardCnLoad: function (year, month) {
+      return Promise.all([
+        sb.from('guard_cn_daily').select('year,month,day_date,day_golf,day_guard,night_golf,night_guard,note,updated_by,updated_at')
+          .eq('year', Number(year)).eq('month', Number(month)).order('day_date'),
+        sb.from('guard_cn_monthly').select('year,month,phone_cnt,uniform_cnt,sleep_cnt,complaint_cnt,notes,updated_by,updated_at')
+          .eq('year', Number(year)).eq('month', Number(month)).maybeSingle()
+      ]).then(function (r) {
+        var errObj = r[0].error || r[1].error;
+        if (errObj) {
+          var msg = (errObj.message || errObj.code || '') + '';
+          var missing = /PGRST205|42P01|does not exist|Could not find the table/i.test(msg);
+          return { error: missing ? '' : msg, missingTable: missing, daily: [], monthly: null };
+        }
+        return { error: '', missingTable: false, daily: r[0].data || [], monthly: r[1].data || null };
+      });
+    },
+    guardCnSave: function (year, month, dailyRows, monthlyRow, clearDates) {
+      var y = Number(year), m = Number(month);
+      var user = authState.session && authState.session.user;
+      var actor = (user && user.email) || '';
+      var stamp = nowIso();
+      var ops = [];
+      if (clearDates && clearDates.length) {
+        ops.push(sb.from('guard_cn_daily').delete().eq('year', y).eq('month', m).in('day_date', clearDates));
+      }
+      if (dailyRows && dailyRows.length) {
+        var dPayload = dailyRows.map(function (r) {
+          return {
+            year: y, month: m, day_date: r.day_date,
+            day_golf: Math.max(0, Number(r.day_golf) || 0),
+            day_guard: Math.max(0, Number(r.day_guard) || 0),
+            night_golf: Math.max(0, Number(r.night_golf) || 0),
+            night_guard: Math.max(0, Number(r.night_guard) || 0),
+            note: String(r.note || '').slice(0, 300),
+            updated_by: actor, updated_at: stamp
+          };
+        });
+        ops.push(sb.from('guard_cn_daily').upsert(dPayload, { onConflict: 'year,month,day_date' }));
+      }
+      if (monthlyRow) {
+        ops.push(sb.from('guard_cn_monthly').upsert({
+          year: y, month: m,
+          phone_cnt: Math.max(0, Number(monthlyRow.phone_cnt) || 0),
+          uniform_cnt: Math.max(0, Number(monthlyRow.uniform_cnt) || 0),
+          sleep_cnt: Math.max(0, Number(monthlyRow.sleep_cnt) || 0),
+          complaint_cnt: Math.max(0, Number(monthlyRow.complaint_cnt) || 0),
+          notes: String(monthlyRow.notes || '').slice(0, 4000),
+          updated_by: actor, updated_at: stamp
+        }, { onConflict: 'year,month' }));
+      }
+      return Promise.all(ops).then(function (rs) {
+        for (var i = 0; i < rs.length; i++) if (rs[i].error) return rs[i].error.message;
+        return '';
+      });
+    },
     /* form_links (supabase/form_links.sql): shareable external form links, admin-managed */
     formLinks: function () {
       return sb.from('form_links').select('*').order('sort').order('created_at')
