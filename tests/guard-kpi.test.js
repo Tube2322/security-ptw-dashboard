@@ -60,3 +60,32 @@ test('buildReportHtml renders minimalist 8-row Guard KPI report with averages an
   assert.ok(html.includes('86.79%') || html.includes('เฉลี่ยทั้งปี'));
   assert.ok(html.includes('ขาด 1 นาย'));
 });
+
+test('evalCnMonth and buildCnWorkbook match Oct 2026 CN deduction totals (43,104.56 THB)', () => {
+  const dailyRows = [
+    { day_date: '2026-10-01', day_guard: 1 },
+    { day_date: '2026-10-04', day_guard: 1 },
+    { day_date: '2026-10-05', day_guard: 1 },
+    { day_date: '2026-10-14', day_guard: 1 },
+    { day_date: '2026-10-28', night_guard: 1 },
+    { day_date: '2026-10-29', night_guard: 1 }
+  ];
+  const monthlyRow = { phone_cnt: 1, uniform_cnt: 0, sleep_cnt: 6, complaint_cnt: 1, notes: '7/10/69 ร้องเรียน รปภ.' };
+  const ev = G.evalCnMonth({ year: 2026, month: 10, dailyRows, monthlyRow });
+  assert.strictEqual(ev.activeDays.length, 6);
+  assert.strictEqual(ev.guardTotal, 6);
+  assert.strictEqual(ev.golfTotal, 0);
+  assert.strictEqual(ev.shortageTotal, 6);
+  assert.strictEqual(ev.totalCn, 43104.56);
+
+  const wb = new ExcelJS.Workbook();
+  const sheet = (name, head, rows, widths) => {
+    const ws = wb.addWorksheet(name);
+    ws.columns = head.map((h, i) => ({ header: h, width: widths[i] || 14 }));
+    rows.forEach(r => ws.addRow(r));
+    return ws;
+  };
+  G.buildCnWorkbook({ sheet, year: 2026, month: 10, dailyRows, monthlyRow });
+  assert.strictEqual(wb.worksheets.length, 2);
+  assert.strictEqual(wb.worksheets[0].getRow(9).getCell(4).value, 43104.56);
+});

@@ -338,16 +338,149 @@
       + '</div></div>';
   }
 
+  var CN_RATES = { golf: 1906.64, guard: 1850.76, phone: 1000, uniform: 1000, sleep: 5000, complaint: 1000 };
+
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+  function evalCnMonth(opts) {
+    var year = Number(opts && opts.year) || 2026;
+    var month = Number(opts && opts.month) || 1;
+    var dailyMap = {};
+    ((opts && opts.dailyRows) || []).forEach(function (r) {
+      if (r && r.day_date) dailyMap[String(r.day_date).slice(0, 10)] = r;
+    });
+    var mRow = (opts && opts.monthlyRow) || {};
+    var daysInMonth = new Date(year, month, 0).getDate();
+    var days = [], activeDays = [];
+    var dayGolf = 0, dayGuard = 0, nightGolf = 0, nightGuard = 0;
+
+    for (var d = 1; d <= daysInMonth; d++) {
+      var iso = year + '-' + pad2(month) + '-' + pad2(d);
+      var rec = dailyMap[iso] || {};
+      var dg = Math.max(0, Math.floor(Number(rec.day_golf) || 0));
+      var dr = Math.max(0, Math.floor(Number(rec.day_guard) || 0));
+      var ng = Math.max(0, Math.floor(Number(rec.night_golf) || 0));
+      var nr = Math.max(0, Math.floor(Number(rec.night_guard) || 0));
+      var tot = dg + dr + ng + nr;
+      var note = String(rec.note || '');
+      dayGolf += dg; dayGuard += dr; nightGolf += ng; nightGuard += nr;
+      var item = {
+        day: d, day_date: iso,
+        label: month + '/' + d + '/' + year,
+        thaiLabel: d + '/' + month + '/' + String(year + 543).slice(-2),
+        day_golf: dg, day_guard: dr, night_golf: ng, night_guard: nr,
+        total: tot, note: note
+      };
+      days.push(item);
+      if (tot > 0 || note.trim()) activeDays.push(item);
+    }
+
+    var golfTotal = dayGolf + nightGolf;
+    var guardTotal = dayGuard + nightGuard;
+    var shortageTotal = golfTotal + guardTotal;
+    var phoneCnt = Math.max(0, Math.floor(Number(mRow.phone_cnt) || 0));
+    var uniformCnt = Math.max(0, Math.floor(Number(mRow.uniform_cnt) || 0));
+    var sleepCnt = Math.max(0, Math.floor(Number(mRow.sleep_cnt) || 0));
+    var complaintCnt = Math.max(0, Math.floor(Number(mRow.complaint_cnt) || 0));
+
+    var round2 = function (x) { return Math.round(x * 100) / 100; };
+    var cnItems = [
+      { key: 'golf', label: 'รปภ.ขับรถกอล์ฟ', count: golfTotal, rate: CN_RATES.golf, amount: round2(golfTotal * CN_RATES.golf), auto: true },
+      { key: 'guard', label: 'รปภ.ทั่วไป', count: guardTotal, rate: CN_RATES.guard, amount: round2(guardTotal * CN_RATES.guard), auto: true },
+      { key: 'shortage_sum', label: 'จำนวนขาดจุดรวม', count: shortageTotal, rate: null, amount: 0, isSubtotal: true },
+      { key: 'phone_cnt', label: 'รปภ.เล่นโทรศัพท์ (จำนวนครั้ง)', count: phoneCnt, rate: CN_RATES.phone, amount: round2(phoneCnt * CN_RATES.phone), auto: false },
+      { key: 'uniform_cnt', label: 'แต่งกายไม่เรียบร้อย', count: uniformCnt, rate: CN_RATES.uniform, amount: round2(uniformCnt * CN_RATES.uniform), auto: false },
+      { key: 'sleep_cnt', label: 'หลับขณะทำงาน', count: sleepCnt, rate: CN_RATES.sleep, amount: round2(sleepCnt * CN_RATES.sleep), auto: false },
+      { key: 'complaint_cnt', label: 'รปภ. โดนร้องเรียนทุกช่องทาง', count: complaintCnt, rate: CN_RATES.complaint, amount: round2(complaintCnt * CN_RATES.complaint), auto: false }
+    ];
+    var totalCn = round2(cnItems.reduce(function (s, it) { return s + (it.isSubtotal ? 0 : it.amount); }, 0));
+
+    return {
+      year: year, month: month,
+      days: days, activeDays: activeDays,
+      dayGolf: dayGolf, dayGuard: dayGuard, nightGolf: nightGolf, nightGuard: nightGuard,
+      golfTotal: golfTotal, guardTotal: guardTotal, shortageTotal: shortageTotal,
+      phoneCnt: phoneCnt, uniformCnt: uniformCnt, sleepCnt: sleepCnt, complaintCnt: complaintCnt,
+      cnItems: cnItems, totalCn: totalCn,
+      notes: String(mRow.notes || '')
+    };
+  }
+
+  function buildCnWorkbook(opts) {
+    var sheet = opts.sheet, year = Number(opts.year) || 2026, month = Number(opts.month) || 1;
+    var ev = evalCnMonth(opts);
+    var mLabel = MONTHS[month - 1] + ' ' + (year + 543);
+    var FONT = 'Tahoma', GRID = { style: 'thin', color: { argb: 'FFE2E8F0' } };
+
+    var cnHead = ['หัวข้อ CN เดือน ' + mLabel, 'จำนวน/จุด/ครั้ง', 'อัตราในการปรับต่อครั้ง', 'รวมจำนวนเงินปรับ CN'];
+    var cnRows = ev.cnItems.map(function (it) {
+      return [it.label, it.count, it.rate != null ? it.rate : '', it.amount];
+    });
+    cnRows.push(['จำนวน CN รวมทั้งสิ้น', '', '', ev.totalCn]);
+    var wsCn = sheet('สรุป CN ' + MONTHS[month - 1], cnHead, cnRows, [34, 16, 22, 22]);
+    wsCn.getRow(1).font = { name: FONT, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    wsCn.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A34' } };
+    wsCn.getRow(1).height = 24;
+    wsCn.eachRow(function (row, r) {
+      if (r === 1) return;
+      var isSum = r === cnRows.length + 1;
+      var isSub = r === 4;
+      row.height = 22;
+      for (var c = 1; c <= 4; c++) {
+        var cell = row.getCell(c);
+        cell.border = { top: GRID, left: GRID, bottom: GRID, right: GRID };
+        cell.font = { name: FONT, size: 10, bold: isSum || isSub };
+        if (isSum) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+        else if (isSub) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+        if ((c === 3 || c === 4) && typeof cell.value === 'number') cell.numFmt = '#,##0.00';
+        cell.alignment = { vertical: 'middle', horizontal: c === 1 ? 'left' : (c === 2 ? 'center' : 'right') };
+      }
+    });
+    if (ev.notes.trim()) {
+      wsCn.addRow([]);
+      ev.notes.split(/\r?\n/).forEach(function (line) {
+        if (line.trim()) wsCn.addRow([line.trim()]);
+      });
+    }
+
+    var dHead = ['วัน/เดือน/ปี', 'กะเช้า รถกอล์ฟ', 'กะเช้า รปภ.', 'กะกลางคืน รถกอล์ฟ', 'กะกลางคืน รปภ.', 'รวม', 'หมายเหตุ'];
+    var dRows = ev.days.map(function (d) {
+      return [d.thaiLabel, d.day_golf || '', d.day_guard || '', d.night_golf || '', d.night_guard || '', d.total, d.note];
+    });
+    dRows.push(['รวมทั้งเดือน', ev.dayGolf, ev.dayGuard, ev.nightGolf, ev.nightGuard, ev.shortageTotal, ev.activeDays.length + ' วันที่มีขาดจุด']);
+    var wsD = sheet('ขาดจุดรายวัน ' + MONTHS[month - 1], dHead, dRows, [14, 15, 13, 17, 15, 10, 34]);
+    wsD.getRow(1).font = { name: FONT, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    wsD.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A34' } };
+    wsD.getRow(1).height = 24;
+    wsD.eachRow(function (row, r) {
+      if (r === 1) return;
+      var isSum = r === dRows.length + 1;
+      row.height = 20;
+      for (var c = 1; c <= 7; c++) {
+        var cell = row.getCell(c);
+        cell.border = { top: GRID, left: GRID, bottom: GRID, right: GRID };
+        cell.font = { name: FONT, size: 10, bold: isSum || (c === 6 && Number(cell.value) > 0) };
+        if (isSum) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+        else if (c === 6 && Number(cell.value) > 0) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+        cell.alignment = { vertical: 'middle', horizontal: c === 7 ? 'left' : 'center' };
+      }
+    });
+    return ev;
+  }
+
   var api = {
     MONTHS: MONTHS,
     DEFS: DEFS,
     SEED_2026: SEED_2026,
+    CN_RATES: CN_RATES,
     seedRows: seedRows,
     evalItem: evalItem,
     evalMonthAll: evalMonthAll,
     evalYearAll: evalYearAll,
+    evalCnMonth: evalCnMonth,
     buildWorkbook: buildWorkbook,
-    buildReportHtml: buildReportHtml
+    buildReportHtml: buildReportHtml,
+    buildCnWorkbook: buildCnWorkbook
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SOCGuardKpi = api;
