@@ -8302,35 +8302,43 @@ class Component extends DCLogic {
     this.setState({ gkYear: 2026, gkLoadedYear: 2026, gkRows: rows, gkDraft: this.gkMakeDraft(rows, this.state.gkMonth) });
     this.flash('✓ โหลดข้อมูล KPI รปภ. ม.ค.–ก.ย. 2569 แล้ว');
   };
-  gkSaveMonth = async () => {
+  async gkPersistMonth(y, m, draft, silent) {
     const g = window.SOCGuardKpi, s = this.state, core = this.core();
     if (!g) return;
-    const y = Number(s.gkYear), m = Number(s.gkMonth);
-    const keep = (s.gkRows || []).filter(r => Number(r.month) !== m);
     const toSave = [], toClear = [];
     g.DEFS.forEach(def => {
-      const raw = (s.gkDraft || {})[def.no];
+      const raw = (draft || {})[def.no];
       if (raw === '' || raw == null) {
         toClear.push(def.no);
       } else {
         const val = Math.max(0, Math.floor(Number(raw) || 0));
-        const row = { year: y, item_no: def.no, month: m, input_val: val, note: '' };
-        toSave.push(row);
-        keep.push(row);
+        toSave.push({ year: y, item_no: def.no, month: m, input_val: val, note: '' });
       }
     });
-    try { localStorage.setItem(this.gkLocalKey(y), JSON.stringify(keep)); } catch (_) {}
-    this.setState({ gkRows: keep });
     if (core && core.auth.isAdmin() && !s.gkMissingTable) {
-      this.setState({ gkBusy: true });
+      if (!silent) this.setState({ gkBusy: true });
       let err = toSave.length ? await core.guardKpiSaveBatch(toSave) : '';
       for (let i = 0; !err && i < toClear.length; i++) {
         err = await core.guardKpiClearCell(y, toClear[i], m);
       }
-      this.setState({ gkBusy: false });
+      if (!silent) this.setState({ gkBusy: false });
       if (err) { this.flash('บันทึกขึ้น Supabase ไม่สำเร็จ (เก็บในเครื่องแล้ว): ' + err, 'var(--warn)'); return; }
     }
-    this.flash('✓ บันทึก KPI รปภ. เดือน ' + g.MONTHS[m - 1] + ' ' + (y + 543) + ' แล้ว');
+    if (!silent) this.flash('✓ บันทึก KPI รปภ. เดือน ' + g.MONTHS[m - 1] + ' ' + (y + 543) + ' แล้ว');
+  }
+  gkSaveMonth = async () => {
+    clearTimeout(this._gkAutoTimer);
+    const g = window.SOCGuardKpi, s = this.state;
+    if (!g) return;
+    const y = Number(s.gkYear), m = Number(s.gkMonth);
+    const keep = (s.gkRows || []).filter(r => Number(r.month) !== m);
+    g.DEFS.forEach(def => {
+      const raw = (s.gkDraft || {})[def.no];
+      if (raw !== '' && raw != null) keep.push({ year: y, item_no: def.no, month: m, input_val: Math.max(0, Math.floor(Number(raw) || 0)), note: '' });
+    });
+    try { localStorage.setItem(this.gkLocalKey(y), JSON.stringify(keep)); } catch (_) {}
+    this.setState({ gkRows: keep });
+    await this.gkPersistMonth(y, m, s.gkDraft, false);
   };
   gkExportExcel = async () => {
     const g = window.SOCGuardKpi, s = this.state;
@@ -8416,7 +8424,15 @@ class Component extends DCLogic {
         setInput: (e) => {
           const next = Object.assign({}, this.state.gkDraft || {});
           next[d.no] = e.target.value;
-          this.setState({ gkDraft: next });
+          const nextRows = (this.state.gkRows || []).filter(r => Number(r.month) !== m);
+          g.DEFS.forEach(def => {
+            const raw = next[def.no];
+            if (raw !== '' && raw != null) nextRows.push({ year: y, item_no: def.no, month: m, input_val: Math.max(0, Math.floor(Number(raw) || 0)), note: '' });
+          });
+          try { localStorage.setItem(this.gkLocalKey(y), JSON.stringify(nextRows)); } catch (_) {}
+          this.setState({ gkDraft: next, gkRows: nextRows });
+          clearTimeout(this._gkAutoTimer);
+          this._gkAutoTimer = setTimeout(() => this.gkPersistMonth(y, m, next, true), 900);
         },
         border: ev.hasValue && ev.score < 100 ? toneBd(ev.tone) : 'var(--line)',
         stBorder: toneBd(ev.tone), stBg: toneBg(ev.tone), stFg: toneColor(ev.tone),
