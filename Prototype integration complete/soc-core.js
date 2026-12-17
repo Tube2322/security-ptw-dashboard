@@ -935,6 +935,37 @@
       return sb.from('kpi_entries').upsert(Object.assign({ numerator: numerator, denominator: denominator, updated_at: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 19) }, key), { onConflict: 'year,kpi_no,month' })
         .then(function (res) { return res.error ? res.error.message : ''; });
     },
+    /* Guard Contractor KPI (soc-guard-kpi.js / guard_kpi_entries): lazy-loaded per year */
+    guardKpiLoad: function (year) {
+      return sb.from('guard_kpi_entries').select('year,item_no,month,input_val,note,updated_by,updated_at').eq('year', year)
+        .then(function (res) {
+          if (res.error) {
+            var msg = (res.error.message || res.error.code || '') + '';
+            var missing = /PGRST205|42P01|does not exist|Could not find the table/i.test(msg);
+            return { error: missing ? '' : msg, missingTable: missing, rows: [] };
+          }
+          return { error: '', missingTable: false, rows: res.data || [] };
+        });
+    },
+    guardKpiSaveBatch: function (rows) {
+      if (!rows || !rows.length) return Promise.resolve('');
+      var user = authState.session && authState.session.user;
+      var actor = (user && user.email) || '';
+      var stamp = nowIso();
+      var payload = rows.map(function (r) {
+        return {
+          year: Number(r.year), item_no: Number(r.item_no), month: Number(r.month),
+          input_val: Number(r.input_val) || 0, note: String(r.note || '').slice(0, 200),
+          updated_by: actor, updated_at: stamp
+        };
+      });
+      return sb.from('guard_kpi_entries').upsert(payload, { onConflict: 'year,item_no,month' })
+        .then(function (res) { return res.error ? res.error.message : ''; });
+    },
+    guardKpiClearCell: function (year, itemNo, month) {
+      return sb.from('guard_kpi_entries').delete().match({ year: Number(year), item_no: Number(itemNo), month: Number(month) })
+        .then(function (res) { return res.error ? res.error.message : ''; });
+    },
     /* form_links (supabase/form_links.sql): shareable external form links, admin-managed */
     formLinks: function () {
       return sb.from('form_links').select('*').order('sort').order('created_at')

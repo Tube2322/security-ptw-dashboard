@@ -21,7 +21,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <script src="./vendor/supabase.min.js"></script>
 <script src="./soc-config.js"></script>
-<script src="./soc-core.js?v=20261212b"></script>
+<script src="./soc-core.js?v=20261217a"></script>
 <script src="./kpi-core.js?v=20260920a"></script>
 <script src="./vendor/html2canvas.min.js"></script>
 <script src="./vendor/jspdf.umd.min.js"></script>
@@ -34,6 +34,7 @@
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261204e"></script>
 <script src="./soc-requests.js?v=20261212d"></script>
+<script src="./soc-guard-kpi.js?v=20261217a"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2735,6 +2736,125 @@
           </div>
         </sc-if>
 
+        <!-- ===== GUARD KPI (7-item contractor assessment) ===== -->
+        <sc-if value="{{ isGuardKpi }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 15px; min-width: 0;">
+            <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; display: flex; flex-direction: column; gap: 12px; min-width: 0;">
+              <div style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px;">
+                <div style="min-width: 240px; flex: 1;">
+                  <div style="font-size: 16px; font-weight: 700;">แบบประเมิน KPI ควบคุมคุณภาพงานรักษาความปลอดภัย</div>
+                  <div style="font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.5;">กรอกจำนวนครั้ง/จำนวนนาย/จำนวนวันตามหัวข้อ ระบบคำนวณและตัดคะแนนตามเงื่อนไขน้ำหนักให้อัตโนมัติทันที (7 ข้อ · ข้อละ 100 คะแนน)</div>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                  <select value="{{ gk.year }}" onChange="{{ gk.setYear }}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 13px; font-weight: 500;">
+                    <sc-for list="{{ gk.years }}" as="gy" hint-placeholder-count="3">
+                      <option value="{{ gy.value }}">{{ gy.label }}</option>
+                    </sc-for>
+                  </select>
+                  <select value="{{ gk.month }}" onChange="{{ gk.setMonth }}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600;">
+                    <sc-for list="{{ gk.months }}" as="gm" hint-placeholder-count="12">
+                      <option value="{{ gm.value }}">{{ gm.label }}</option>
+                    </sc-for>
+                  </select>
+                  <sc-if value="{{ gk.canSeed }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ gk.importSeed }}" disabled="{{ gk.busy }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--panel-2); color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 500;">📥 โหลดข้อมูล ม.ค.–ก.ย. 2569</button>
+                  </sc-if>
+                  <button onClick="{{ gk.exportExcel }}" disabled="{{ gk.busy }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500;">⬇ ส่งออก Excel KPI รปภ.</button>
+                </div>
+              </div>
+              <sc-if value="{{ gk.missingTable }}" hint-placeholder-val="{{ false }}">
+                <div style="padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(217,180,92,0.45); background: rgba(217,180,92,0.10); color: var(--warn); font-size: 12.5px; line-height: 1.5;">⚠ ยังไม่ได้สร้างตาราง <b>guard_kpi_entries</b> ใน Supabase — ข้อมูลบันทึกในเครื่องชั่วคราว กรุณารัน <code>supabase/guard_kpi.sql</code> ใน SQL Editor 1 ครั้ง เพื่อให้แอดมินทุกคนเห็นข้อมูลตรงกัน</div>
+              </sc-if>
+            </section>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px;">
+              <sc-for list="{{ gk.stats }}" as="gs" hint-placeholder-count="4">
+                <div style="border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0;">
+                  <span style="font-size: 12px; color: var(--muted);">{{ gs.label }}</span>
+                  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 24px; font-weight: 700; color: {{ gs.fg }};">{{ gs.value }}</span>
+                  <span style="font-size: 12px; color: var(--dim);">{{ gs.sub }}</span>
+                </div>
+              </sc-for>
+            </div>
+
+            <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; display: flex; flex-direction: column; gap: 12px; min-width: 0;">
+              <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+                <div>
+                  <div style="font-size: 15px; font-weight: 700;">บันทึก &amp; คำนวณคะแนนประจำเดือน {{ gk.monthLabel }}</div>
+                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">กรอกตัวเลขตามเหตุการณ์จริง ระบบตัดคะแนนให้ทันที</div>
+                </div>
+                <sc-if value="{{ gk.canEdit }}" hint-placeholder-val="{{ false }}">
+                  <button onClick="{{ gk.saveMonth }}" disabled="{{ gk.busy }}" style="min-height: 40px; padding: 0 18px; border-radius: 10px; border: none; background: var(--accent); color: #fff; cursor: pointer; font-size: 13.5px; font-weight: 600;">{{ gk.saveLabel }}</button>
+                </sc-if>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 10px;">
+                <sc-for list="{{ gk.items }}" as="it" hint-placeholder-count="7">
+                  <div style="border: 1px solid {{ it.border }}; border-radius: 13px; background: var(--bg-2); padding: 13px 15px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; align-items: center;">
+                    <div style="display: flex; flex-direction: column; gap: 5px; min-width: 0;">
+                      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span style="padding: 2px 8px; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 700; background: var(--accent-soft); color: var(--accent);">ข้อ {{ it.no }}</span>
+                        <span style="font-size: 14px; font-weight: 600; color: var(--text); overflow-wrap: anywhere;">{{ it.name }}</span>
+                      </div>
+                      <div style="font-size: 12px; color: var(--muted); white-space: pre-line; line-height: 1.45;">{{ it.ruleText }}</div>
+                    </div>
+
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: flex-end;">
+                      <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); min-width: 150px;">
+                        <span>{{ it.inputLabel }}</span>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                          <input type="number" min="0" step="1" value="{{ it.inputVal }}" onInput="{{ it.setInput }}" disabled="{{ gk.readOnly }}" placeholder="{{ it.placeholder }}" style="width: 90px; min-height: 38px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 600; text-align: center;">
+                          <span style="font-size: 12.5px; color: var(--muted);">{{ it.unit }}</span>
+                        </div>
+                      </label>
+
+                      <div style="min-width: 132px; padding: 8px 12px; border-radius: 10px; border: 1px solid {{ it.stBorder }}; background: {{ it.stBg }}; text-align: right;">
+                        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 19px; font-weight: 700; color: {{ it.stFg }};">{{ it.scoreText }}</div>
+                        <div style="font-size: 11px; color: {{ it.stFg }}; margin-top: 2px;">{{ it.reason }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </section>
+
+            <section style="border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 17px; display: flex; flex-direction: column; gap: 10px; min-width: 0;">
+              <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
+                <b style="font-size: 14.5px;">ตารางสรุปคะแนน KPI รปภ. ประจำปี {{ gk.yearTh }} (คลิกเดือนเพื่อแก้ไข)</b>
+                <span style="font-size: 12px; color: var(--muted);">เต็มข้อละ 100 · ภาพรวม = ผลรวม 7 ข้อ ÷ 700</span>
+              </div>
+              <div style="overflow-x: auto;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 780px;">
+                  <thead>
+                    <tr style="border-bottom: 1px solid var(--line-2); color: var(--dim); font-size: 11.5px;">
+                      <th style="padding: 8px 6px; text-align: center; width: 40px;">No.</th>
+                      <th style="padding: 8px 8px; text-align: left; min-width: 210px;">หัวข้อประเมิน</th>
+                      <th style="padding: 8px 6px; text-align: center; width: 58px;">เต็ม</th>
+                      <sc-for list="{{ gk.matrixCols }}" as="mc" hint-placeholder-count="12">
+                        <th style="padding: 6px 4px; text-align: center;">
+                          <button onClick="{{ mc.pick }}" style="padding: 4px 7px; border-radius: 7px; border: 1px solid {{ mc.border }}; background: {{ mc.bg }}; color: {{ mc.fg }}; cursor: pointer; font-size: 11.5px; font-weight: 600;">{{ mc.label }}</button>
+                        </th>
+                      </sc-for>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <sc-for list="{{ gk.matrixRows }}" as="mr" hint-placeholder-count="8">
+                      <tr style="border-bottom: 1px solid var(--line); background: {{ mr.rowBg }}; font-weight: {{ mr.rowWeight }};">
+                        <td style="padding: 9px 6px; text-align: center; font-family: 'IBM Plex Mono', monospace; color: var(--muted);">{{ mr.no }}</td>
+                        <td style="padding: 9px 8px; color: var(--text);">{{ mr.name }}</td>
+                        <td style="padding: 9px 6px; text-align: center; font-family: 'IBM Plex Mono', monospace; color: var(--muted);">{{ mr.full }}</td>
+                        <sc-for list="{{ mr.cells }}" as="cl" hint-placeholder-count="12">
+                          <td style="padding: 8px 4px; text-align: center; font-family: 'IBM Plex Mono', monospace; color: {{ cl.fg }}; font-weight: {{ cl.fw }};">{{ cl.text }}</td>
+                        </sc-for>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </sc-if>
+
         <!-- ===== SETTINGS ===== -->
         <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
           <div style="display: flex; flex-direction: column; gap: 15px; min-width: 0;">
@@ -3271,6 +3391,8 @@ class Component extends DCLogic {
     reqCloudRounds: [], reqCloudMissing: false, reqCloudLoadedCount: 0,
     reqSaveOpen: false, reqSaveDate: '', reqSaveNote: '',
     reqDropOpen: false, reqDropLoading: false, reqDropError: '', reqDropFiles: [],
+    gkYear: new Date().getFullYear(), gkMonth: new Date().getMonth() + 1,
+    gkRows: [], gkDraft: {}, gkLoadedYear: 0, gkBusy: false, gkMissingTable: false,
     rev: 0
   };
 
@@ -3771,6 +3893,7 @@ class Component extends DCLogic {
     if (this._loadT) clearTimeout(this._loadT);
     this._loadT = setTimeout(() => this.setState({ loading: false }), 260);
     if (page === 'reqmatch' && !this.state.reqCacheLoaded) this.reqLoadCache();
+    if (page === 'guardkpi' && this.state.gkLoadedYear !== this.state.gkYear) this.gkLoad(this.state.gkYear);
     if (page === 'settings' && this.core().auth.isAdmin()) this.loadUserList();
   };
   /* Records, already filtered to one module — the drill-through target for KPI cards. Clears
@@ -7942,6 +8065,196 @@ class Component extends DCLogic {
     this.setState({ reqCloudRounds: nextRounds, reqRoundId: this.state.reqRoundId === round.id ? 'all' : this.state.reqRoundId });
     this.flash('ลบรอบประจำสัปดาห์แล้ว');
   };
+  /* ---------- Guard KPI (7-item contractor quality evaluation) ---------- */
+  gkLocalKey(year) { return 'soc_guard_kpi_v1_' + year; }
+  async gkLoad(year) {
+    const y = Number(year) || new Date().getFullYear();
+    const core = this.core();
+    let localRows = [];
+    try { localRows = JSON.parse(localStorage.getItem(this.gkLocalKey(y)) || '[]') || []; } catch (_) {}
+    let res = { error: '', missingTable: false, rows: [] };
+    if (core && core.guardKpiLoad) {
+      this.setState({ gkBusy: true });
+      try { res = await core.guardKpiLoad(y); } catch (_) {}
+    }
+    const rows = (res.rows && res.rows.length) ? res.rows : localRows;
+    this.setState({
+      gkBusy: false, gkLoadedYear: y, gkRows: rows,
+      gkDraft: this.gkMakeDraft(rows, this.state.gkMonth),
+      gkMissingTable: !!res.missingTable
+    });
+  }
+  gkMakeDraft(rows, month) {
+    const d = {};
+    (rows || []).forEach(r => {
+      if (Number(r.month) === Number(month)) d[Number(r.item_no)] = r.input_val != null ? String(r.input_val) : '';
+    });
+    return d;
+  }
+  gkSetYear = (e) => {
+    const y = parseInt(e.target.value, 10);
+    this.setState({ gkYear: y, gkRows: [], gkDraft: {}, gkLoadedYear: 0 });
+    this.gkLoad(y);
+  };
+  gkSelectMonth(m) {
+    const mo = Number(m);
+    this.setState({ gkMonth: mo, gkDraft: this.gkMakeDraft(this.state.gkRows, mo) });
+  }
+  gkImportSeed = async () => {
+    const g = window.SOCGuardKpi;
+    if (!g) return;
+    const rows = g.seedRows(2026);
+    if (!rows.length) return;
+    try { localStorage.setItem(this.gkLocalKey(2026), JSON.stringify(rows)); } catch (_) {}
+    const core = this.core();
+    if (core && core.guardKpiSaveBatch && !this.state.gkMissingTable && core.auth.isAdmin()) {
+      this.setState({ gkBusy: true });
+      const err = await core.guardKpiSaveBatch(rows);
+      this.setState({ gkBusy: false });
+      if (err) this.flash('บันทึกขึ้น Supabase ไม่สำเร็จ (เก็บในเครื่องแล้ว): ' + err, 'var(--warn)');
+    }
+    this.setState({ gkYear: 2026, gkLoadedYear: 2026, gkRows: rows, gkDraft: this.gkMakeDraft(rows, this.state.gkMonth) });
+    this.flash('✓ โหลดข้อมูล KPI รปภ. ม.ค.–ก.ย. 2569 แล้ว');
+  };
+  gkSaveMonth = async () => {
+    const g = window.SOCGuardKpi, s = this.state, core = this.core();
+    if (!g) return;
+    const y = Number(s.gkYear), m = Number(s.gkMonth);
+    const keep = (s.gkRows || []).filter(r => Number(r.month) !== m);
+    const toSave = [], toClear = [];
+    g.DEFS.forEach(def => {
+      const raw = (s.gkDraft || {})[def.no];
+      if (raw === '' || raw == null) {
+        toClear.push(def.no);
+      } else {
+        const val = Math.max(0, Math.floor(Number(raw) || 0));
+        const row = { year: y, item_no: def.no, month: m, input_val: val, note: '' };
+        toSave.push(row);
+        keep.push(row);
+      }
+    });
+    try { localStorage.setItem(this.gkLocalKey(y), JSON.stringify(keep)); } catch (_) {}
+    this.setState({ gkRows: keep });
+    if (core && core.auth.isAdmin() && !s.gkMissingTable) {
+      this.setState({ gkBusy: true });
+      let err = toSave.length ? await core.guardKpiSaveBatch(toSave) : '';
+      for (let i = 0; !err && i < toClear.length; i++) {
+        err = await core.guardKpiClearCell(y, toClear[i], m);
+      }
+      this.setState({ gkBusy: false });
+      if (err) { this.flash('บันทึกขึ้น Supabase ไม่สำเร็จ (เก็บในเครื่องแล้ว): ' + err, 'var(--warn)'); return; }
+    }
+    this.flash('✓ บันทึก KPI รปภ. เดือน ' + g.MONTHS[m - 1] + ' ' + (y + 543) + ' แล้ว');
+  };
+  gkExportExcel = async () => {
+    const g = window.SOCGuardKpi, s = this.state;
+    if (!g || !window.ExcelJS) return;
+    try {
+      const wb = new window.ExcelJS.Workbook();
+      wb.creator = 'SOC Command Center'; wb.created = new Date();
+      const sheet = (name, head, rows, widths) => {
+        const ws = wb.addWorksheet(name);
+        ws.columns = head.map((h, i) => ({ header: h, width: widths[i] || 14 }));
+        rows.forEach(r => ws.addRow(r));
+        return ws;
+      };
+      g.buildWorkbook({ sheet, year: s.gkYear, rows: s.gkRows });
+      const buf = await wb.xlsx.writeBuffer();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = 'KPI_รปภ_' + (Number(s.gkYear) + 543) + '.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      this.flash('✓ ส่งออก Excel KPI รปภ. แล้ว');
+    } catch (e) {
+      this.flash('ส่งออก Excel ไม่สำเร็จ: ' + (e && e.message || e), 'var(--danger)');
+    }
+  };
+  buildGuardKpi() {
+    const g = window.SOCGuardKpi, s = this.state, core = this.core();
+    const canEdit = !!(core && core.auth && core.auth.isAdmin());
+    if (!g) return { year: String(s.gkYear), yearTh: String(s.gkYear + 543), month: String(s.gkMonth), monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, saveLabel: '', stats: [], items: [], matrixCols: [], matrixRows: [] };
+    const y = Number(s.gkYear), m = Number(s.gkMonth);
+    const yrEv = g.evalYearAll(s.gkRows);
+    const curEv = g.evalMonthAll(Object.fromEntries(g.DEFS.map(def => {
+      const v = (s.gkDraft || {})[def.no];
+      return [def.no, (v !== '' && v != null) ? { input_val: v } : null];
+    })));
+    const fullCount = curEv.items.filter(x => x.eval.hasValue && x.eval.score === 100).length;
+    const toneColor = (t) => t === 'ok' ? 'var(--ok)' : t === 'warn' ? 'var(--warn)' : t === 'bad' ? 'var(--danger)' : 'var(--dim)';
+    const toneBg = (t) => t === 'ok' ? 'rgba(63,191,143,0.12)' : t === 'warn' ? 'rgba(217,180,92,0.14)' : t === 'bad' ? 'rgba(232,115,95,0.13)' : 'var(--panel-2)';
+    const toneBd = (t) => t === 'ok' ? 'rgba(63,191,143,0.38)' : t === 'warn' ? 'rgba(217,180,92,0.40)' : t === 'bad' ? 'rgba(232,115,95,0.40)' : 'var(--line)';
+
+    const items = curEv.items.map(it => {
+      const ev = it.eval, d = it.def;
+      return {
+        no: d.no, name: d.name, ruleText: d.ruleText, inputLabel: d.inputLabel, unit: d.unit, placeholder: d.placeholder,
+        inputVal: (s.gkDraft || {})[d.no] != null ? String((s.gkDraft || {})[d.no]) : '',
+        setInput: (e) => {
+          const next = Object.assign({}, this.state.gkDraft || {});
+          next[d.no] = e.target.value;
+          this.setState({ gkDraft: next });
+        },
+        border: ev.hasValue && ev.score < 100 ? toneBd(ev.tone) : 'var(--line)',
+        stBorder: toneBd(ev.tone), stBg: toneBg(ev.tone), stFg: toneColor(ev.tone),
+        scoreText: ev.hasValue ? (ev.score + ' / 100') : '— / 100',
+        reason: ev.hasValue ? (ev.deduct > 0 ? (ev.reason) : '✓ ' + ev.reason) : ev.reason
+      };
+    });
+
+    const stats = [
+      { label: 'คะแนนรวมเดือน ' + g.MONTHS[m - 1], value: curEv.filled ? (curEv.totalScore + ' / ' + curEv.totalMax) : '—', sub: 'กรอกแล้ว ' + curEv.filled + ' / 7 ข้อ', fg: 'var(--text)' },
+      { label: 'ภาพรวมเดือน ' + g.MONTHS[m - 1], value: curEv.pctText, sub: 'คิดจากคะแนนเต็ม 700', fg: curEv.pct == null ? 'var(--dim)' : curEv.pct >= 85 ? 'var(--ok)' : 'var(--warn)' },
+      { label: 'ได้เต็ม 100 เดือนนี้', value: fullCount + ' / 7', sub: 'หัวข้อที่ไม่ถูกหักคะแนน', fg: 'var(--accent)' },
+      { label: 'เฉลี่ยทั้งปี ' + (y + 543), value: yrEv.avgPctText, sub: 'มีข้อมูลแล้ว ' + yrEv.activeMonths + ' / 12 เดือน', fg: 'var(--ok)' }
+    ];
+
+    const matrixCols = g.MONTHS.map((lb, idx) => {
+      const mo = idx + 1, active = mo === m;
+      return {
+        label: lb,
+        border: active ? 'var(--accent-line)' : 'var(--line)',
+        bg: active ? 'var(--accent-soft)' : 'transparent',
+        fg: active ? 'var(--accent)' : 'var(--muted)',
+        pick: () => this.gkSelectMonth(mo)
+      };
+    });
+    const matrixRows = g.DEFS.map((d, dIdx) => ({
+      no: String(d.no), name: d.name, full: '100', rowBg: 'transparent', rowWeight: '400',
+      cells: yrEv.months.map(mr => {
+        const ev = mr.items[dIdx].eval;
+        return {
+          text: ev.hasValue ? String(ev.score) : '—',
+          fg: ev.hasValue ? toneColor(ev.tone) : 'var(--dim)',
+          fw: ev.hasValue && ev.score < 100 ? '700' : '500'
+        };
+      })
+    })).concat([{
+      no: '8', name: 'ภาพรวมการประเมินคุณภาพให้บริการ', full: '100%', rowBg: 'var(--panel-2)', rowWeight: '700',
+      cells: yrEv.months.map(mr => ({
+        text: mr.pctText,
+        fg: mr.pct == null ? 'var(--dim)' : mr.pct >= 85 ? 'var(--ok)' : 'var(--warn)',
+        fw: '700'
+      }))
+    }]);
+
+    return {
+      year: String(y), yearTh: String(y + 543), month: String(m), monthLabel: g.MONTHS[m - 1] + ' ' + (y + 543),
+      years: [2026, 2027, 2028].map(yr => ({ value: String(yr), label: 'ปี ' + (yr + 543) })),
+      months: g.MONTHS.map((lb, idx) => ({ value: String(idx + 1), label: 'เดือน ' + lb })),
+      setYear: this.gkSetYear,
+      setMonth: (e) => this.gkSelectMonth(e.target.value),
+      canSeed: y === 2026 && !(s.gkRows || []).length && canEdit,
+      importSeed: this.gkImportSeed,
+      exportExcel: this.gkExportExcel,
+      saveMonth: this.gkSaveMonth,
+      saveLabel: s.gkBusy ? 'กำลังบันทึก…' : ('💾 บันทึกเดือน ' + g.MONTHS[m - 1]),
+      missingTable: !!s.gkMissingTable,
+      busy: !!s.gkBusy,
+      canEdit, readOnly: !canEdit,
+      stats, items, matrixCols, matrixRows
+    };
+  }
   reqClear = async () => {
     this.setState({ reqForms: [], reqEmails: [], reqData: null, reqOpenId: '', reqOpenBodies: {}, reqPage: 0 });
     await this.reqSaveCache([], []);
@@ -9017,6 +9330,7 @@ class Component extends DCLogic {
       roster: { kicker: 'Duty Roster', title: 'ตารางเวร' },
       cctv: { kicker: 'Weekly CCTV Check', title: 'ตรวจกล้องประจำสัปดาห์' },
       reqmatch: { kicker: 'Forms ↔ Email Reconciliation', title: 'คำขอ 3 หัวข้อ ↔ อีเมล' },
+      guardkpi: { kicker: 'Security Contractor KPI', title: 'KPI รปภ. (7 ข้อ)' },
       pdf: { kicker: 'Report Export', title: 'ส่งออกรายงาน' },
       kpi: { kicker: 'Key Performance Indicators', title: 'KPI' },
       settings: { kicker: 'System', title: 'ตั้งค่าระบบ' }
@@ -9198,6 +9512,7 @@ class Component extends DCLogic {
           navItem('repairs', 'ตามงานซ่อม', 'RP', '#e0763f', String(this.repairJobs().filter(j => j.status !== 'closed' && j.status !== 'rejected').length)),
           navItem('links', 'รวมลิงก์', 'LK', 'var(--muted)', s.linkLoaded ? String((s.linkRows || []).length) : ''),
           navItem('reqmatch', 'คำขอ ↔ อีเมล', 'RQ', '#4c7ef3', s.reqData ? String(s.reqData.cases.length) : ''),
+          navItem('guardkpi', 'KPI รปภ.', 'GK', '#3fbf8f', ''),
           navItem('pdf', 'Export PDF', 'PD', 'var(--muted)')
         ] },
         { title: 'System', items: [navItem('settings', 'ตั้งค่า', 'ST', 'var(--muted)')] }
@@ -9238,6 +9553,8 @@ class Component extends DCLogic {
       isRepairs: page === 'repairs',
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
+      isGuardKpi: page === 'guardkpi',
+      gk: page === 'guardkpi' ? this.buildGuardKpi() : { year: '2026', yearTh: '2569', month: '1', monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, saveLabel: '', stats: [], items: [], matrixCols: [], matrixRows: [] },
       req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, canSaveCloud: false, cloudMissing: false, save: { show: false, date: '', note: '' }, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], hasRounds: false, roundFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
       isSettings: page === 'settings',
