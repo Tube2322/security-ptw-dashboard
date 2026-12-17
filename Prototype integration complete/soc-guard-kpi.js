@@ -197,54 +197,145 @@
     return { months: months, avgPct: avgPct, avgPctText: avgPct != null ? (avgPct.toFixed(2) + '%') : '—', activeMonths: cntPct };
   }
 
+  function itemAvg(ev, idx) {
+    var sum = 0, cnt = 0;
+    ev.months.forEach(function (mr) {
+      var it = mr.items[idx].eval;
+      if (it.hasValue) { sum += it.score; cnt++; }
+    });
+    return cnt ? (Math.round((sum / cnt) * 10) / 10) : null;
+  }
+
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
   function buildWorkbook(opts) {
     var sheet = opts.sheet, year = Number(opts.year) || 2026, rows = opts.rows || [];
     var ev = evalYearAll(rows);
-    var FONT = 'Tahoma', GRID = { style: 'thin', color: { argb: 'FFBFC5CC' } };
-    var head = ['No.', 'หัวข้อการประเมินเพื่อควบคุมคุณภาพให้บริการ', 'คะแนนประเมิน'].concat(MONTHS).concat(['เงื่อนไขการน้ำหนักการตัดคะแนน']);
-    var widths = [6, 38, 12].concat(MONTHS.map(function () { return 9.5; })).concat([44]);
+    var FONT = 'Tahoma', GRID = { style: 'thin', color: { argb: 'FFE2E8F0' } };
+    var head = ['No.', 'หัวข้อการประเมินเพื่อควบคุมคุณภาพให้บริการ', 'เต็ม'].concat(MONTHS).concat(['เฉลี่ย', 'เงื่อนไขการน้ำหนักการตัดคะแนน']);
+    var widths = [5.5, 36, 8].concat(MONTHS.map(function () { return 8.2; })).concat([9.5, 42]);
     var bodyRows = DEFS.map(function (def, idx) {
       var mVals = ev.months.map(function (mr) {
         var it = mr.items[idx].eval;
         return it.hasValue ? it.score : '';
       });
-      return [def.no, def.name, def.maxScore].concat(mVals).concat([def.ruleText]);
+      var avg = itemAvg(ev, idx);
+      return [def.no, def.name, def.maxScore].concat(mVals).concat([avg != null ? avg : '', def.ruleText]);
     });
     var totalRow = [8, 'ภาพรวมการประเมินคุณภาพให้บริการ', '100%'].concat(ev.months.map(function (mr) {
       return mr.pct != null ? mr.pctText : '';
-    })).concat(['เฉลี่ยทั้งปี: ' + ev.avgPctText]);
+    })).concat([ev.avgPctText, 'เฉลี่ยทั้งปี ' + ev.avgPctText + ' (' + ev.activeMonths + '/12 เดือน)']);
     bodyRows.push(totalRow);
 
     var ws = sheet('KPI รปภ. ' + (year + 543), head, bodyRows, widths);
     ws.spliceRows(1, 0, ['แบบประเมิน KPI ควบคุมคุณภาพการให้บริการงานรักษาความปลอดภัย · รพ.พญาไท บ่อวิน ประจำปี ' + (year + 543)]);
     ws.mergeCells(1, 1, 1, head.length);
-    ws.getRow(1).font = { name: FONT, bold: true, size: 13 };
-    ws.getRow(1).height = 24;
-    ws.getRow(1).alignment = { vertical: 'middle' };
+    ws.getRow(1).font = { name: FONT, bold: true, size: 13, color: { argb: 'FF0F172A' } };
+    ws.getRow(1).height = 28;
+    ws.getRow(1).alignment = { vertical: 'middle', horizontal: 'left' };
     var hdr = ws.getRow(2);
     hdr.font = { name: FONT, bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
-    hdr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F6F5E' } };
+    hdr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A34' } };
     hdr.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     hdr.height = 28;
     ws.views = [{ state: 'frozen', ySplit: 2, xSplit: 3 }];
     ws.eachRow(function (row, r) {
       if (r <= 2) return;
       var isSum = r === 2 + DEFS.length + 1;
-      row.height = isSum ? 24 : 38;
+      var isZebra = !isSum && (r % 2 === 0);
+      row.height = isSum ? 26 : 36;
       for (var c = 1; c <= head.length; c++) {
         var cell = row.getCell(c);
-        cell.border = { top: GRID, left: GRID, bottom: GRID, right: GRID };
-        cell.font = { name: FONT, size: 10, bold: isSum || c === 1 };
-        if (isSum) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6F4EA' } };
-        else if (c >= 4 && c <= 15 && typeof cell.value === 'number' && cell.value < 100) {
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cell.value <= 50 ? 'FFFDE8E8' : 'FFFFF4D6' } };
-          cell.font = { name: FONT, size: 10, bold: true, color: { argb: cell.value <= 50 ? 'FFC53030' : 'FF9C6500' } };
+        cell.border = { top: isSum ? { style: 'medium', color: { argb: 'FF10B981' } } : GRID, left: GRID, bottom: GRID, right: GRID };
+        cell.font = { name: FONT, size: 10, bold: isSum || c === 1 || c === 16, color: { argb: isSum ? 'FF065F46' : (c === 17 ? 'FF475569' : 'FF0F172A') } };
+        if (isSum) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+        else if (isZebra) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+        if (!isSum && c >= 4 && c <= 15 && typeof cell.value === 'number' && cell.value < 100) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cell.value <= 50 ? 'FFFEE2E2' : 'FFFEF3C7' } };
+          cell.font = { name: FONT, size: 10, bold: true, color: { argb: cell.value <= 50 ? 'FF991B1B' : 'FF92400E' } };
         }
-        cell.alignment = { vertical: 'middle', horizontal: (c === 2 || c === 16) ? 'left' : 'center', wrapText: true };
+        cell.alignment = { vertical: 'middle', horizontal: (c === 2 || c === 17) ? 'left' : 'center', wrapText: true };
       }
     });
-    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    var noteRow = ws.addRow(['หมายเหตุ: ภาพรวม (%) = ผลรวมคะแนน 7 ข้อ ÷ 700 × 100 · เกณฑ์สี: เหลือง 70–80 คะแนน · แดง ≤ 50 คะแนน']);
+    ws.mergeCells(noteRow.number, 1, noteRow.number, head.length);
+    noteRow.font = { name: FONT, size: 9, color: { argb: 'FF64748B' } };
+    noteRow.height = 20;
+    noteRow.alignment = { vertical: 'middle', horizontal: 'left' };
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 };
     return bodyRows.length;
+  }
+
+  function buildReportHtml(opts) {
+    var year = Number(opts && opts.year) || 2026;
+    var rows = (opts && opts.rows) || [];
+    var ev = evalYearAll(rows);
+    var nowStr = (opts && opts.printedAt) || new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+    var thCols = MONTHS.map(function (m) {
+      return '<th style="padding:8px 4px;text-align:center;font-weight:600;width:44px;">' + escHtml(m) + '</th>';
+    }).join('');
+    var trs = DEFS.map(function (def, idx) {
+      var bg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+      var avg = itemAvg(ev, idx);
+      var mCells = ev.months.map(function (mr) {
+        var it = mr.items[idx].eval;
+        if (!it.hasValue) return '<td style="padding:7px 4px;text-align:center;color:#CBD5E1;border-bottom:1px solid #E2E8F0;">—</td>';
+        var cellBg = 'transparent', cellFg = '#0F172A', fw = '500';
+        if (it.score <= 50) { cellBg = '#FEE2E2'; cellFg = '#991B1B'; fw = '700'; }
+        else if (it.score < 100) { cellBg = '#FEF3C7'; cellFg = '#92400E'; fw = '700'; }
+        return '<td style="padding:7px 4px;text-align:center;background:' + cellBg + ';color:' + cellFg + ';font-weight:' + fw + ';border-bottom:1px solid #E2E8F0;font-variant-numeric:tabular-nums;">' + it.score + '</td>';
+      }).join('');
+      return '<tr style="background:' + bg + ';">'
+        + '<td style="padding:7px 6px;text-align:center;color:#64748B;font-weight:600;border-bottom:1px solid #E2E8F0;">' + def.no + '</td>'
+        + '<td style="padding:7px 8px;color:#0F172A;font-weight:500;border-bottom:1px solid #E2E8F0;line-height:1.35;">' + escHtml(def.name) + '</td>'
+        + '<td style="padding:7px 4px;text-align:center;color:#64748B;border-bottom:1px solid #E2E8F0;">' + def.maxScore + '</td>'
+        + mCells
+        + '<td style="padding:7px 4px;text-align:center;font-weight:600;color:#0F172A;background:#F1F5F9;border-bottom:1px solid #E2E8F0;font-variant-numeric:tabular-nums;">' + (avg != null ? avg : '—') + '</td>'
+        + '<td style="padding:7px 8px;font-size:10px;color:#475569;border-bottom:1px solid #E2E8F0;line-height:1.35;white-space:pre-line;">' + escHtml(def.ruleText) + '</td>'
+        + '</tr>';
+    }).join('');
+    var sumCells = ev.months.map(function (mr) {
+      var fg = mr.pct == null ? '#94A3B8' : (mr.pct >= 85 ? '#065F46' : '#B45309');
+      return '<td style="padding:9px 4px;text-align:center;font-weight:700;color:' + fg + ';font-variant-numeric:tabular-nums;">' + escHtml(mr.pctText) + '</td>';
+    }).join('');
+    var avgColor = ev.avgPct == null ? '#64748B' : (ev.avgPct >= 85 ? '#047857' : '#B45309');
+    return '<div style="width:1120px;box-sizing:border-box;background:#FFFFFF;color:#0F172A;padding:26px 30px;font-family:\'IBM Plex Sans Thai\',Tahoma,sans-serif;">'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding-bottom:14px;border-bottom:2px solid #1E3A34;margin-bottom:14px;">'
+      + '<div>'
+      + '<div style="font-size:11px;font-weight:600;letter-spacing:0.06em;color:#047857;text-transform:uppercase;">PHYATHAI BOWIN HOSPITAL · SECURITY QUALITY KPI</div>'
+      + '<div style="font-size:19px;font-weight:700;color:#0F172A;margin-top:3px;">แบบประเมิน KPI ควบคุมคุณภาพการให้บริการงานรักษาความปลอดภัย</div>'
+      + '<div style="font-size:12.5px;color:#475569;margin-top:2px;">หน่วยงาน โรงพยาบาลพญาไท บ่อวิน · ประจำปี ' + (year + 543) + ' (มกราคม – ธันวาคม)</div>'
+      + '</div>'
+      + '<div style="display:flex;gap:10px;align-items:stretch;">'
+      + '<div style="padding:8px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#F8FAFC;text-align:right;"><div style="font-size:10.5px;color:#64748B;">เฉลี่ยทั้งปี</div><div style="font-size:18px;font-weight:700;color:' + avgColor + ';">' + escHtml(ev.avgPctText) + '</div></div>'
+      + '<div style="padding:8px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#F8FAFC;text-align:right;"><div style="font-size:10.5px;color:#64748B;">บันทึกแล้ว</div><div style="font-size:18px;font-weight:700;color:#0F172A;">' + ev.activeMonths + ' / 12 เดือน</div></div>'
+      + '<div style="padding:8px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#F8FAFC;text-align:right;"><div style="font-size:10.5px;color:#64748B;">คะแนนเต็ม</div><div style="font-size:18px;font-weight:700;color:#0F172A;">700 (7 ข้อ)</div></div>'
+      + '</div></div>'
+      + '<table style="width:100%;border-collapse:collapse;font-size:11.5px;border:1px solid #E2E8F0;">'
+      + '<thead><tr style="background:#1E3A34;color:#FFFFFF;font-size:11px;">'
+      + '<th style="padding:8px 6px;text-align:center;width:36px;">No.</th>'
+      + '<th style="padding:8px 8px;text-align:left;width:210px;">หัวข้อการประเมินเพื่อควบคุมคุณภาพให้บริการ</th>'
+      + '<th style="padding:8px 4px;text-align:center;width:44px;">เต็ม</th>'
+      + thCols
+      + '<th style="padding:8px 4px;text-align:center;width:52px;background:#162D28;">เฉลี่ย</th>'
+      + '<th style="padding:8px 8px;text-align:left;width:225px;">เงื่อนไขการน้ำหนักการตัดคะแนน</th>'
+      + '</tr></thead>'
+      + '<tbody>' + trs
+      + '<tr style="background:#ECFDF5;border-top:2px solid #10B981;">'
+      + '<td style="padding:9px 6px;text-align:center;font-weight:700;color:#065F46;">8</td>'
+      + '<td style="padding:9px 8px;font-weight:700;color:#065F46;">ภาพรวมการประเมินคุณภาพให้บริการ</td>'
+      + '<td style="padding:9px 4px;text-align:center;font-weight:700;color:#065F46;">100%</td>'
+      + sumCells
+      + '<td style="padding:9px 4px;text-align:center;font-weight:700;color:#065F46;background:#D1FAE5;">' + escHtml(ev.avgPctText) + '</td>'
+      + '<td style="padding:9px 8px;font-size:10.5px;color:#065F46;font-weight:600;">ภาพรวม = ผลรวม 7 ข้อ ÷ 700 × 100</td>'
+      + '</tr></tbody></table>'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:10.5px;color:#64748B;">'
+      + '<div>เกณฑ์สี: <span style="color:#92400E;background:#FEF3C7;padding:1px 6px;border-radius:4px;font-weight:600;">70–80</span> ถูกตัดคะแนนบางส่วน · <span style="color:#991B1B;background:#FEE2E2;padding:1px 6px;border-radius:4px;font-weight:600;">≤ 50</span> ถูกตัดคะแนนมาก</div>'
+      + '<div>พิมพ์จาก SOC Command Center · ' + escHtml(nowStr) + '</div>'
+      + '</div></div>';
   }
 
   var api = {
@@ -255,7 +346,8 @@
     evalItem: evalItem,
     evalMonthAll: evalMonthAll,
     evalYearAll: evalYearAll,
-    buildWorkbook: buildWorkbook
+    buildWorkbook: buildWorkbook,
+    buildReportHtml: buildReportHtml
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SOCGuardKpi = api;
