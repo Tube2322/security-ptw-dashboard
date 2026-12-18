@@ -176,6 +176,22 @@
     return remM > 0 ? (hrs + ' ชม. ' + remM + ' นาที') : (hrs + ' ชม.');
   }
 
+  function estimateJobTiming(mode, camCount, rangeMin) {
+    var n = Math.max(1, Number(camCount) || CAMERAS.length);
+    if (mode === 'test') {
+      return '📸 ดึงภาพสด 1 เฟรมพร้อมกรอบ AI · ใช้เวลาประมาณ ~3–5 วินาที';
+    }
+    if (mode === 'playback') {
+      var m = Math.max(1, Number(rangeMin) || 0);
+      return '⏳ สแกนย้อนหลัง ' + m + ' นาที × ' + n + ' กล้อง (ตามต่อเนื่องกล้องป้าย → ลานจอด) · ระบบจะคำนวณเวลาคงเหลือจริง (อีกกี่นาทีจบงาน) ให้อัตโนมัติทันทีที่เริ่มรัน';
+    }
+    if (n > 4) {
+      var cycleMin = Math.max(1, Math.round((n * 20) / 60));
+      return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · วนตามครบ ' + n + ' กล้องต่อเนื่อง (~' + cycleMin + ' นาที/รอบบน CPU หรือพร้อมกันทุกกล้องถ้ามี GPU)';
+    }
+    return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · เฝ้าพร้อมกัน ' + n + ' กล้องตลอดเวลา';
+  }
+
   function buildDemoLiveFrame(tick) {
     var step = Math.abs(Number(tick) || 0) % 4;
     var carX = [110, 215, 225, 225][step];
@@ -443,12 +459,11 @@
     var lastCmdSentAt = 0;
     var lastKnownEventsFound = -1;
     var remoteMode = 'live';
-    var remotePreset = 'one';
+    var remotePreset = 'all';
     var remoteCam = 'FD-OD-2-7';
     var remoteDate = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
     var remoteStart = '06:00';
     var remoteEnd = '08:00';
-    var remoteLiveMin = 15;
     var demoTick = 0;
     var liveLightbox = false;
     var demoMode = false;
@@ -551,7 +566,7 @@
       try {
         var mode = op === 'snapshot' ? 'test' : remoteMode;
         var cams = op === 'stop' ? [] : (mode === 'test' ? [remoteCam] : resolveRemoteCameras(remotePreset, remoteCam));
-        var workers = cams.length === 1 ? 1 : 2;
+        var workers = cams.length === 1 ? 1 : (cams.length === 0 ? 3 : 2);
         var res = await callApi({
           action: 'command',
           command: {
@@ -562,7 +577,7 @@
             endTime: remoteEnd,
             cameras: cams,
             workers: workers,
-            durationMin: mode === 'live' ? remoteLiveMin : calcRangeMinutes(remoteStart, remoteEnd)
+            durationMin: mode === 'playback' ? calcRangeMinutes(remoteStart, remoteEnd) : 0
           }
         });
         if (res && res.command) {
@@ -935,28 +950,15 @@
           + '<span style="font-size:12px;color:var(--muted);">ถึง</span>'
           + '<input type="time" data-scai="remote-end" class="scai-input" value="' + escapeHtml(remoteEnd) + '" style="min-height:31px;width:96px;">'
           + '</div></div>';
-      } else if (remoteMode === 'live') {
-        html += '<div><div class="scai-remote-lbl">2. ตั้งระยะเวลาดูสด (เพื่อนับถอยหลังเวลาจบงาน)</div>'
-          + '<div class="scai-remote-pills" style="margin-top:5px;">'
-          + [
-              { m: 10, l: '10 นาที' },
-              { m: 15, l: '15 นาที' },
-              { m: 30, l: '30 นาที' },
-              { m: 60, l: '60 นาที' },
-              { m: 0,  l: 'ไม่จำกัด' }
-            ].map(function (opt) {
-              return '<button type="button" class="scai-remote-pill ' + (remoteLiveMin === opt.m ? 'active' : '') + '" data-scai="remote-live-min" data-min="' + opt.m + '">' + opt.l + '</button>';
-            }).join('')
-          + '</div></div>';
       }
 
-      html += '<div><div class="scai-remote-lbl">' + (remoteMode === 'test' ? '2.' : '3.') + ' เลือกกล้องที่ให้ AI ดู</div>';
+      html += '<div><div class="scai-remote-lbl">' + (remoteMode === 'playback' ? '3.' : '2.') + ' เลือกกล้องที่ให้ AI ดู</div>';
       if (remoteMode !== 'test') {
         html += '<div class="scai-remote-pills" style="margin-top:5px;">'
-          + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'one' ? 'active' : '') + '" data-scai="remote-preset" data-preset="one">1 กล้อง (เร็วสุด)</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'all' ? 'active' : '') + '" data-scai="remote-preset" data-preset="all">ครบ 18 กล้อง (ตามต่อเนื่อง)</button>'
           + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'hybrid' ? 'active' : '') + '" data-scai="remote-preset" data-preset="hybrid">4 กล้องผสม</button>'
           + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'plate' ? 'active' : '') + '" data-scai="remote-preset" data-preset="plate">3 กล้องป้าย</button>'
-          + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'all' ? 'active' : '') + '" data-scai="remote-preset" data-preset="all">ครบ 18 กล้อง</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'one' ? 'active' : '') + '" data-scai="remote-preset" data-preset="one">1 กล้อง</button>'
           + '</div>';
       }
       if (remoteMode === 'test' || remotePreset === 'one') {
@@ -966,7 +968,11 @@
             }).join('')
           + '</select>';
       }
-      html += '</div></div>';
+      var selCamCount = remoteMode === 'test' ? 1 : (resolveRemoteCameras(remotePreset, remoteCam).length || CAMERAS.length);
+      html += '</div>'
+        + '<div style="font-size:11.5px;line-height:1.5;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 10px;">'
+        + escapeHtml(estimateJobTiming(remoteMode, selCamCount, pbRangeMin))
+        + '</div></div>';
 
       html += '<div style="display:flex;flex-direction:column;gap:7px;padding-top:8px;border-top:1px solid var(--line);">'
         + '<div style="display:flex;flex-wrap:wrap;gap:7px;">'
@@ -1306,10 +1312,7 @@
         b.addEventListener('click', function () { remoteMode = b.getAttribute('data-mode') || 'live'; render(); });
       });
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-preset"]'), function (b) {
-        b.addEventListener('click', function () { remotePreset = b.getAttribute('data-preset') || 'one'; render(); });
-      });
-      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-live-min"]'), function (b) {
-        b.addEventListener('click', function () { remoteLiveMin = Number(b.getAttribute('data-min')) || 0; render(); });
+        b.addEventListener('click', function () { remotePreset = b.getAttribute('data-preset') || 'all'; render(); });
       });
       var remCamSel = container.querySelector('[data-scai="remote-cam"]');
       if (remCamSel) remCamSel.addEventListener('change', function () { remoteCam = remCamSel.value; });
@@ -1448,6 +1451,7 @@
     resolveRemoteCameras: resolveRemoteCameras,
     calcRangeMinutes: calcRangeMinutes,
     formatDurationThai: formatDurationThai,
+    estimateJobTiming: estimateJobTiming,
     buildSampleEvents: buildSampleEvents,
     buildAgentSnippet: buildAgentSnippet,
     mount: mount
