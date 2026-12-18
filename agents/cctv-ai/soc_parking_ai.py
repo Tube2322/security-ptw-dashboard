@@ -10,6 +10,7 @@ import base64
 import csv
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -72,6 +73,7 @@ AGENT_STATE = {
     "cam_progress": {},
     "frame_seq": 0,
     "mode": "",
+    "mission": "plate_person",
 }
 
 
@@ -115,6 +117,7 @@ def send_heartbeat(cfg, state, mode, date_str, start_t="", end_t="", current_cam
         st_obj = {
             "state": state,
             "mode": mode,
+            "mission": AGENT_STATE["mission"],
             "date": date_str,
             "startTime": start_t,
             "endTime": end_t,
@@ -244,22 +247,79 @@ def overlap(a, b, pad=45):
     return not (a[2] + pad < b[0] or b[2] + pad < a[0] or a[3] + pad < b[1] or b[3] + pad < a[1])
 
 
+OSD_NOISE_RE = re.compile(
+    r"(fd[\s\-_\[\]().]*(?:od)?[\s\-_\[\]().]*\d|\bnvr\b|\bcam\d*\b|\bipcam\b|202\d[-/]\d{2}[-/]\d{2}|\d{2}:\d{2}:\d{2})",
+    re.IGNORECASE,
+)
+
+
+def clean_ocr_plate(tokens):
+    kept = []
+    for raw in tokens or []:
+        t = str(raw or "").strip()
+        if not t or OSD_NOISE_RE.search(t):
+            continue
+        if re.search(r"[\u0E00-\u0E7F0-9]", t):
+            kept.append(t)
+    joined = " ".join(kept).strip()[:30]
+    alnum = re.sub(r"[^0-9\u0E00-\u0E7FA-Za-z]", "", joined)
+    return joined if len(alnum) >= 2 else ""
+
+
+def vehicle_type_thai(cls_id):
+    return {2: "รถยนต์", 3: "มอเตอร์ไซค์", 5: "รถตู้/บัส", 7: "รถกระบะ/บรรทุก"}.get(int(cls_id), "รถยนต์")
+
+
+def detect_color_thai(bgr_crop):
+    if bgr_crop is None or getattr(bgr_crop, "size", 0) == 0:
+        return ""
+    hsv = cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2HSV)
+    h = float(hsv[:, :, 0].mean())
+    s = float(hsv[:, :, 1].mean())
+    v = float(hsv[:, :, 2].mean())
+    if v < 60:
+        return "ดำ"
+    if s < 42:
+        return "ขาว" if v > 175 else "เทา"
+    if h < 10 or h >= 165:
+        return "แดง"
+    if h < 22:
+        return "ส้ม"
+    if h < 36:
+        return "เหลือง"
+    if h < 86:
+        return "เขียว"
+    if h < 132:
+        return "น้ำเงิน"
+    return "ม่วง"
+
+
+def _norm_plate(s):
+    return re.sub(r"[\s\-]", "", str(s or "")).upper()
+
+
 def read_plate(reader, frame, box):
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = [int(v) for v in box]
-    # Focus lower 60% of vehicle box where license plates sit
-    py1 = max(0, y1 + int((y2 - y1) * 0.35))
-    crop = frame[py1:min(h, y2), max(0, x1):min(w, x2)]
+    # Focus lower 62% and inset edges slightly to avoid Hikvision camera OSD watermarks
+    bw = max(1, x2 - x1)
+    px1 = max(0, x1 + int(bw * 0.04))
+    px2 = min(w, x2 - int(bw * 0.04))
+    py1 = max(0, y1 + int((y2 - y1) * 0.38))
+    crop = frame[py1:min(h, y2), px1:px2]
     if crop.size == 0:
         return "", 0
     with ocr_lock:
         results = reader.readtext(crop)
     if not results:
         return "", 0
-    texts = [r[1].strip() for r in results if r[2] >= 0.25]
-    confs = [r[2] for r in results if r[2] >= 0.25]
-    plate = " ".join(texts).strip()[:30]
-    conf = int(round((sum(confs) / len(confs)) * 100)) if confs else 0
+    good = [(r[1].strip(), float(r[2])) for r in results if r[2] >= 0.25 and clean_ocr_plate([r[1]])]
+    if not good:
+        return "", 0
+    plate = clean_ocr_plate([t for t, _ in good])
+    if not plate:
+        return "", 0
+    conf = int(round((sum(c for _, c in good) / len(good)) * 100))
     return plate, conf
 
 
@@ -292,17 +352,19 @@ def save_csv(out_dir, row):
             w.writerow(row)
 
 
-def match_recent_plate(ev_ts, window_sec=180):
+def match_recent_plate(ev_ts, window_sec=240):
     with plate_pool_lock:
         best = None
-        for item in reversed(recent_plates):
-            if 0 <= (ev_ts - item["ts"]) <= window_sec:
+        best_dt = window_sec + 1.0
+        for item in recent_plates:
+            dt = ev_ts - item["ts"]
+            if 0 <= dt <= window_sec and dt < best_dt:
                 best = item
-                break
+                best_dt = dt
         return best
 
 
-def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, out_dir, start_t="", end_t="", max_sec=0, count_done=True):
+def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, out_dir, start_t="", end_t="", max_sec=0, count_done=True, mission="plate_person", target_plate="", target_color=""):
     # Plate & hybrid cams use Main Stream (1) for sharp plates; park-only uses Sub Stream (2) in live mode
     stream_code = 1 if (cam["role"] in ("plate", "hybrid") or mode == "playback") else 2
     url = build_rtsp_url(cfg, cam["ch"], mode, stream_code, start_dt, end_dt)
@@ -325,6 +387,7 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
     frame_stride = max(1, int(round(fps * step_sec)))
     frame_idx = 0
     active_cars = {}
+    active_persons = {}
     last_wall = 0.0
     started_wall = time.time()
     sent_first_preview = False
@@ -368,42 +431,127 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
             with status_lock:
                 AGENT_STATE["clip_time"] = datetime.fromtimestamp(sim_ts).strftime("%H:%M:%S")
 
-        res = model.track(frame, persist=True, classes=[0, 2, 3, 7], conf=0.45, verbose=False)[0]
-        persons, cars = [], []
+        res = model.track(frame, persist=True, classes=[0, 2, 3, 5, 7], conf=0.45, verbose=False)[0]
+        persons, person_tracks, cars, car_tracks = [], [], [], []
         if res.boxes is not None and res.boxes.id is not None:
             for box, cls, tid in zip(res.boxes.xyxy.tolist(), res.boxes.cls.tolist(), res.boxes.id.int().tolist()):
                 if int(cls) == 0:
                     persons.append(box)
+                    person_tracks.append((tid, box))
                 else:
                     cars.append((tid, box))
+                    car_tracks.append((tid, box, int(cls)))
 
         plates_by_tid = {tid: bool(st.get("plate")) for tid, st in active_cars.items()}
         maybe_push_preview(cfg, frame, cam_label, mode, date_str, start_t, end_t, sim_ts, cars, persons, plates_by_tid=plates_by_tid)
 
-        for tid, box in cars:
+        t_plate_norm = _norm_plate(target_plate)
+        t_color = str(target_color or "").strip()
+        fh, fw = frame.shape[:2]
+
+        if mission == "person_only":
+            for ptid, pbox in person_tracks:
+                pst = active_persons.setdefault(ptid, {"t0": sim_ts, "saved": False})
+                if not pst["saved"] and (sim_ts - pst["t0"]) >= 0.5:
+                    px1, py1, px2, py2 = [int(v) for v in pbox]
+                    uy1 = max(0, py1 + int((py2 - py1) * 0.15))
+                    uy2 = min(fh, py1 + int((py2 - py1) * 0.55))
+                    ux1 = max(0, px1 + int((px2 - px1) * 0.20))
+                    ux2 = min(fw, px1 + int((px2 - px1) * 0.80))
+                    shirt_color = detect_color_thai(frame[uy1:uy2, ux1:ux2])
+                    pst["saved"] = True
+                    if t_color and shirt_color != t_color:
+                        continue
+                    dt_obj = datetime.fromtimestamp(sim_ts)
+                    ts_tag = dt_obj.strftime("%Y%m%d_%H%M%S")
+                    p_path = os.path.join(out_dir, f"{ts_tag}_{cam['id']}_p{ptid}.jpg")
+                    cv2.imwrite(p_path, frame)
+                    p_b64 = encode_jpg_b64(frame)
+                    color_txt = f" · เสื้อสี{shirt_color}" if shirt_color else ""
+                    ev = {
+                        "id": f"{cam['id']}_{ts_tag}_p{ptid}",
+                        "date": date_str,
+                        "capturedAt": int(sim_ts * 1000),
+                        "plate": f"บุคคล (เสื้อสี{shirt_color})" if shirt_color else "ตรวจพบบุคคล",
+                        "plateConf": 0,
+                        "entryCam": cam["id"],
+                        "parkCam": cam["id"],
+                        "zone": cam["zone"],
+                        "status": "alert" if t_color else "pending",
+                        "note": f"{'🎯 ตรงเป้าหมายสีเสื้อ · ' if t_color else ''}ตรวจจับบุคคล ({'ย้อนหลัง' if mode == 'playback' else 'สด'}){color_txt} · {cam['id']} (D{cam['ch']})",
+                        "carImg": "",
+                        "personImg": p_b64,
+                        "source": "rtsp-" + mode,
+                    }
+                    save_csv(out_dir, [dt_obj.strftime("%H:%M:%S"), date_str, ev["plate"], 0, cam["id"], cam["id"], cam["zone"], "", p_path])
+                    pushed = push_to_web(cfg, ev)
+                    with status_lock:
+                        AGENT_STATE["events_found"] += 1
+                    send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"ตรวจพบบุคคล{color_txt} ที่ {cam_label}")
+                    print(f"[{dt_obj.strftime('%H:%M:%S')}] ✓ {cam['id']} ตรวจพบบุคคล #{ptid}{color_txt} {'(ขึ้นเว็บแล้ว)' if pushed else '(เซฟในเครื่องแล้ว)'}", flush=True)
+            continue
+
+        for tid, box, cls_id in car_tracks:
             st = active_cars.setdefault(tid, {"t0": sim_ts, "saved_car": False, "saved_person": False})
             elapsed = sim_ts - st["t0"]
 
-            # 1) Plate capture on entry/hybrid OR parked vehicle > 2.5s
-            need_sec = 0.5 if cam["role"] == "plate" else 2.5
+            # 1) Plate capture on entry/hybrid OR plate_only OR parked vehicle > 2.5s
+            need_sec = 0.5 if (mission == "plate_only" or cam["role"] == "plate") else 2.5
             if not st["saved_car"] and elapsed >= need_sec:
-                plate, conf = read_plate(reader, frame, box) if cam["role"] in ("plate", "hybrid") else ("", 0)
+                should_ocr = (mission == "plate_only") or (cam["role"] in ("plate", "hybrid"))
+                plate, conf = read_plate(reader, frame, box) if should_ocr else ("", 0)
+                bx1, by1, bx2, by2 = [int(v) for v in box]
+                cy1 = max(0, by1 + int((by2 - by1) * 0.25))
+                cy2 = min(fh, by1 + int((by2 - by1) * 0.75))
+                cx1 = max(0, bx1 + int((bx2 - bx1) * 0.20))
+                cx2 = min(fw, bx1 + int((bx2 - bx1) * 0.80))
+                v_type = vehicle_type_thai(cls_id)
+                v_color = detect_color_thai(frame[cy1:cy2, cx1:cx2])
                 dt_obj = datetime.fromtimestamp(sim_ts)
                 ts_tag = dt_obj.strftime("%Y%m%d_%H%M%S")
                 car_path = os.path.join(out_dir, f"{ts_tag}_{cam['id']}_id{tid}_car.jpg")
                 cv2.imwrite(car_path, frame)
                 car_b64 = encode_jpg_b64(frame)
-                st.update({"saved_car": True, "ts": sim_ts, "ts_tag": ts_tag, "plate": plate, "conf": conf, "car_path": car_path, "car_b64": car_b64})
+                st.update({"saved_car": True, "ts": sim_ts, "ts_tag": ts_tag, "plate": plate, "conf": conf, "car_path": car_path, "car_b64": car_b64, "v_type": v_type, "v_color": v_color})
 
-                if cam["role"] in ("plate", "hybrid") and plate:
+                if should_ocr and plate:
                     with plate_pool_lock:
-                        recent_plates.append({"ts": sim_ts, "plate": plate, "conf": conf, "cam": cam["id"], "car_b64": car_b64, "car_path": car_path})
-                        if len(recent_plates) > 200:
+                        recent_plates.append({"ts": sim_ts, "plate": plate, "conf": conf, "cam": cam["id"], "car_b64": car_b64, "car_path": car_path, "v_type": v_type, "v_color": v_color})
+                        if len(recent_plates) > 3000:
                             recent_plates.pop(0)
-                    print(f"[{dt_obj.strftime('%H:%M:%S')}] {cam['id']} ป้าย='{plate}' ({conf}%)")
+                    print(f"[{dt_obj.strftime('%H:%M:%S')}] {cam['id']} ป้าย='{plate}' ({conf}%) {v_type} สี{v_color}")
+
+                if mission == "plate_only":
+                    matched_target = bool(t_plate_norm and plate and t_plate_norm in _norm_plate(plate))
+                    if t_plate_norm and not matched_target:
+                        continue
+                    ev = {
+                        "id": f"{cam['id']}_{ts_tag}_{tid}",
+                        "date": date_str,
+                        "capturedAt": int(sim_ts * 1000),
+                        "plate": plate or "รอตรวจสอบป้าย",
+                        "plateConf": conf,
+                        "vehicleType": v_type,
+                        "vehicleColor": v_color,
+                        "entryCam": cam["id"],
+                        "parkCam": cam["id"],
+                        "zone": cam["zone"],
+                        "status": "alert" if matched_target else "pending",
+                        "note": f"{'🎯 ตรงทะเบียนเป้าหมาย · ' if matched_target else ''}จับป้ายทะเบียน ({'ย้อนหลัง' if mode == 'playback' else 'สด'}) · {cam['id']} (D{cam['ch']})",
+                        "carImg": car_b64,
+                        "personImg": "",
+                        "source": "rtsp-" + mode,
+                    }
+                    save_csv(out_dir, [dt_obj.strftime("%H:%M:%S"), date_str, ev["plate"], conf, cam["id"], cam["id"], cam["zone"], car_path, ""])
+                    pushed = push_to_web(cfg, ev)
+                    with status_lock:
+                        AGENT_STATE["events_found"] += 1
+                    send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"จับป้าย {ev['plate']} ที่ {cam_label}")
+                    print(f"[{dt_obj.strftime('%H:%M:%S')}] ✓ {cam['id']} จับป้าย='{ev['plate']}' {'(ขึ้นเว็บแล้ว)' if pushed else '(เซฟในเครื่องแล้ว)'}", flush=True)
+                    continue
 
             # 2) Person exiting near parked car (park & hybrid cams)
-            if cam["role"] in ("park", "hybrid") and st["saved_car"] and not st["saved_person"] and elapsed <= 35:
+            if mission == "plate_person" and cam["role"] in ("park", "hybrid") and st["saved_car"] and not st["saved_person"] and elapsed <= 35:
                 if any(overlap(box, p) for p in persons):
                     dt_obj = datetime.fromtimestamp(sim_ts)
                     p_path = os.path.join(out_dir, f"{st['ts_tag']}_{cam['id']}_id{tid}_person.jpg")
@@ -416,11 +564,18 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
                     entry_cam = cam["id"]
                     car_b64 = st.get("car_b64", "")
                     car_path = st.get("car_path", "")
+                    v_type = st.get("v_type", "")
+                    v_color = st.get("v_color", "")
                     if not plate:
                         matched = match_recent_plate(st["ts"])
                         if matched:
                             plate, conf, entry_cam, car_b64, car_path = matched["plate"], matched["conf"], matched["cam"], matched["car_b64"], matched["car_path"]
+                            v_type = v_type or matched.get("v_type", "")
+                            v_color = v_color or matched.get("v_color", "")
 
+                    matched_target = bool(t_plate_norm and plate and t_plate_norm in _norm_plate(plate))
+                    if t_plate_norm and plate and not matched_target:
+                        continue
                     ev_id = f"{cam['id']}_{st['ts_tag']}_{tid}"
                     ev = {
                         "id": ev_id,
@@ -428,11 +583,13 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
                         "capturedAt": int(sim_ts * 1000),
                         "plate": plate or "รอตรวจสอบป้าย",
                         "plateConf": conf,
+                        "vehicleType": v_type,
+                        "vehicleColor": v_color,
                         "entryCam": entry_cam,
                         "parkCam": cam["id"],
                         "zone": cam["zone"],
-                        "status": "pending",
-                        "note": f"โหมด{'ย้อนหลัง' if mode == 'playback' else 'สด'} · {cam['id']} (D{cam['ch']})",
+                        "status": "alert" if matched_target else "pending",
+                        "note": f"{'🎯 ตรงทะเบียนเป้าหมาย · ' if matched_target else ''}โหมด{'ย้อนหลัง' if mode == 'playback' else 'สด'} · {cam['id']} (D{cam['ch']})",
                         "carImg": car_b64,
                         "personImg": p_b64,
                         "source": "rtsp-" + mode,
@@ -469,6 +626,9 @@ def main():
     ap.add_argument("--cameras", default="", help="รายการรหัสกล้องคั่นด้วยคอมมา เช่น FD-OD-2-7,FD-OD-1-1 (ว่าง = ครบ 18 กล้อง)")
     ap.add_argument("--cmd-id", default="", help="รหัสคำสั่งจากหน้าเว็บ (สำหรับยืนยันรับคำสั่ง)")
     ap.add_argument("--duration-min", type=int, default=0, help="ระยะเวลาดูสดเป็นนาที (0 = ต่อเนื่องจนกว่าจะหยุด)")
+    ap.add_argument("--mission", choices=["plate_person", "plate_only", "person_only"], default="plate_person", help="ภารกิจ AI: จับทะเบียน+คนลงจากรถ / จับป้ายอย่างเดียว / จับบุคคล")
+    ap.add_argument("--target-plate", default="", help="ตามหาเลขทะเบียนเฉพาะ (ว่าง = จับทุกคัน)")
+    ap.add_argument("--target-color", default="", help="ตามหาสีเสื้อเป้าหมายในโหมดจับบุคคล (ว่าง = ทุกสี)")
     args = ap.parse_args()
 
     wanted = [c.strip().upper() for c in str(args.cameras or "").split(",") if c.strip()]
@@ -485,6 +645,7 @@ def main():
     use_gpu = torch.cuda.is_available()
     AGENT_STATE["device"] = "NVIDIA GPU" if use_gpu else "CPU"
     AGENT_STATE["mode"] = args.mode
+    AGENT_STATE["mission"] = args.mission
     AGENT_STATE["started_at"] = int(time.time() * 1000)
     AGENT_STATE["total_cams"] = 1 if args.mode == "test" else len(selected_cams)
     AGENT_STATE["last_cmd_id"] = str(args.cmd_id or "").strip()
@@ -538,14 +699,25 @@ def main():
     reader = easyocr.Reader(["th", "en"], gpu=use_gpu)
 
     if args.mode == "playback":
-        # Run plate & hybrid cameras first so entry plates populate recent_plates before parking cams match them
-        ordered = [c for c in selected_cams if c["role"] in ("plate", "hybrid")] + [c for c in selected_cams if c["role"] == "park"]
-        workers = max(1, min(args.workers, 6, len(ordered)))
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "playback", args.date, start_dt, end_dt, out_dir, args.start, args.end) for cam in ordered]
-            for f in futs:
-                f.result()
-        done_msg = f"สแกนย้อนหลัง {args.date} ({args.start}-{args.end}) ครบ {len(ordered)} กล้องแล้ว พบ {AGENT_STATE['events_found']} รายการ"
+        if args.mission == "plate_person":
+            # Stage 1: scan all plate & hybrid cams first so recent_plates covers the whole range before park cams match
+            stage1 = [c for c in selected_cams if c["role"] in ("plate", "hybrid")]
+            stage2 = [c for c in selected_cams if c["role"] == "park"]
+            for stage in (stage1, stage2):
+                if not stage:
+                    continue
+                workers = max(1, min(args.workers, 6, len(stage)))
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "playback", args.date, start_dt, end_dt, out_dir, args.start, args.end, 0, True, args.mission, args.target_plate, args.target_color) for cam in stage]
+                    for f in futs:
+                        f.result()
+        else:
+            workers = max(1, min(args.workers, 6, len(selected_cams)))
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "playback", args.date, start_dt, end_dt, out_dir, args.start, args.end, 0, True, args.mission, args.target_plate, args.target_color) for cam in selected_cams]
+                for f in futs:
+                    f.result()
+        done_msg = f"สแกนย้อนหลัง {args.date} ({args.start}-{args.end}) ครบ {len(selected_cams)} กล้องแล้ว พบ {AGENT_STATE['events_found']} รายการ"
         print(f"=== {done_msg} ===", flush=True)
         send_heartbeat(cfg, "done", "playback", args.date, args.start, args.end, "", done_msg)
     else:
@@ -554,7 +726,7 @@ def main():
         send_heartbeat(cfg, "running", "live", args.date, "", "", cam_desc, f"กำลังดูสดพร้อมกรอบ AI ({cam_desc}{dur_txt})...")
         if len(selected_cams) <= 4 or use_gpu:
             with ThreadPoolExecutor(max_workers=len(selected_cams)) as ex:
-                futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir) for cam in selected_cams]
+                futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir, "", "", 0, True, args.mission, args.target_plate, args.target_color) for cam in selected_cams]
                 for f in futs:
                     f.result()
         else:
@@ -565,7 +737,7 @@ def main():
                 if AGENT_STATE["duration_min"] > 0 and (time.time() * 1000.0 - AGENT_STATE["started_at"]) >= AGENT_STATE["duration_min"] * 60000.0:
                     break
                 with ThreadPoolExecutor(max_workers=patrol_workers) as ex:
-                    futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir, "", "", patrol_sec, False) for cam in selected_cams]
+                    futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir, "", "", patrol_sec, False, args.mission, args.target_plate, args.target_color) for cam in selected_cams]
                     for f in futs:
                         f.result()
         if AGENT_STATE["duration_min"] > 0:

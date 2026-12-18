@@ -176,20 +176,27 @@
     return remM > 0 ? (hrs + ' ชม. ' + remM + ' นาที') : (hrs + ' ชม.');
   }
 
-  function estimateJobTiming(mode, camCount, rangeMin) {
+  var MISSION_LABELS = {
+    plate_person: 'จับทะเบียน + ตามไปจุดจอด + แคปคนลงจากรถ',
+    plate_only: 'จับป้ายทะเบียนทุกคัน',
+    person_only: 'ตรวจจับบุคคล / ตามหาคน'
+  };
+
+  function estimateJobTiming(mode, camCount, rangeMin, mission) {
     var n = Math.max(1, Number(camCount) || CAMERAS.length);
+    var mLabel = MISSION_LABELS[mission] || MISSION_LABELS.plate_person;
     if (mode === 'test') {
       return '📸 ดึงภาพสด 1 เฟรมพร้อมกรอบ AI · ใช้เวลาประมาณ ~3–5 วินาที';
     }
     if (mode === 'playback') {
       var m = Math.max(1, Number(rangeMin) || 0);
-      return '⏳ สแกนย้อนหลัง ' + m + ' นาที × ' + n + ' กล้อง (ตามต่อเนื่องกล้องป้าย → ลานจอด) · ระบบจะคำนวณเวลาคงเหลือจริง (อีกกี่นาทีจบงาน) ให้อัตโนมัติทันทีที่เริ่มรัน';
+      return '⏳ สแกนย้อนหลัง ' + m + ' นาที × ' + n + ' กล้อง · ภารกิจ: ' + mLabel + ' · ระบบจะคำนวณเวลาคงเหลือจริง (อีกกี่นาทีจบงาน) ให้อัตโนมัติทันทีที่เริ่มรัน';
     }
     if (n > 4) {
       var cycleMin = Math.max(1, Math.round((n * 20) / 60));
-      return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · วนตามครบ ' + n + ' กล้องต่อเนื่อง (~' + cycleMin + ' นาที/รอบบน CPU หรือพร้อมกันทุกกล้องถ้ามี GPU)';
+      return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · ภารกิจ: ' + mLabel + ' · วนตามครบ ' + n + ' กล้องต่อเนื่อง (~' + cycleMin + ' นาที/รอบบน CPU หรือพร้อมกันทุกกล้องถ้ามี GPU)';
     }
-    return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · เฝ้าพร้อมกัน ' + n + ' กล้องตลอดเวลา';
+    return '📡 ดูสดต่อเนื่องไม่จำกัดเวลา (จนกว่าจะกดหยุด) · ภารกิจ: ' + mLabel + ' · เฝ้าพร้อมกัน ' + n + ' กล้องตลอดเวลา';
   }
 
   function buildDemoLiveFrame(tick) {
@@ -325,8 +332,8 @@
     var css = [
       '@keyframes scai-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(15,138,153,0.45); } 50% { box-shadow: 0 0 0 6px rgba(15,138,153,0); } }',
       '.scai-wrap { display: flex; flex-direction: column; gap: 14px; color: var(--text); font-size: 13px; min-width: 0; }',
-      '.scai-hero { border-radius: 16px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--card-shadow); padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
-      '.scai-hero-top { display: flex; flex-direction: column; gap: 10px; }',
+      '.scai-hero { border-radius: 16px; border: 1px solid var(--line); border-top: 3px solid var(--accent); background: var(--panel); box-shadow: var(--card-shadow); padding: 15px 18px; display: flex; flex-direction: column; gap: 12px; }',
+      '.scai-hero-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }',
       '.scai-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }',
       '.scai-badge-live { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; font-size: 11.5px; font-weight: 700; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); }',
       '.scai-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: scai-pulse 1.9s infinite; flex-shrink: 0; }',
@@ -348,15 +355,17 @@
       '.scai-btn.ok { background: rgba(43,146,112,0.12); border-color: rgba(43,146,112,0.4); color: var(--ok); font-weight: 600; }',
       '.scai-btn.warn { background: rgba(168,128,42,0.12); border-color: rgba(168,128,42,0.42); color: var(--warn); font-weight: 600; }',
       '.scai-btn.danger { background: rgba(192,75,56,0.1); border-color: rgba(192,75,56,0.4); color: var(--danger); font-weight: 600; }',
-      '.scai-status-bar { padding: 11px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }',
+      '.scai-status-bar { padding: 10px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); border-left: 3.5px solid var(--accent); display: flex; flex-direction: column; gap: 6px; }',
       '.scai-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }',
       '.scai-prog-track { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }',
       '.scai-prog-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width .35s ease; }',
-      '.scai-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }',
-      '.scai-kpi { border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }',
-      '.scai-kpi-lbl { font-size: 12px; color: var(--muted); font-weight: 500; }',
-      '.scai-kpi-val { font-family: "IBM Plex Mono", monospace; font-size: 24px; font-weight: 700; line-height: 1.15; }',
-      '.scai-kpi-sub { font-size: 11.5px; color: var(--muted); }',
+      '.scai-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }',
+      '.scai-kpi { border-radius: 12px; border: 1px solid var(--line); border-top: 2.5px solid transparent; background: var(--panel-2); padding: 11px 13px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; text-align: left; transition: border-color 140ms ease, transform 140ms ease, background 140ms ease; }',
+      '.scai-kpi:hover { border-color: var(--accent-line); background: var(--panel); transform: translateY(-1px); }',
+      '.scai-kpi.is-active { background: var(--panel); border-color: var(--accent-line); box-shadow: 0 2px 8px rgba(15,138,153,0.1); }',
+      '.scai-kpi-lbl { font-size: 11.5px; color: var(--muted); font-weight: 600; }',
+      '.scai-kpi-val { font-family: "IBM Plex Mono", monospace; font-size: 23px; font-weight: 700; line-height: 1.15; }',
+      '.scai-kpi-sub { font-size: 11px; color: var(--muted); }',
       '.scai-panel { border-radius: 16px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--card-shadow); padding: 16px 18px; display: flex; flex-direction: column; gap: 13px; min-width: 0; }',
       '.scai-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }',
       /* Detail Monitor Screen */
@@ -421,18 +430,28 @@
       '.scai-empty { border: 1px dashed var(--line-2); border-radius: 12px; padding: 28px 18px; text-align: center; background: var(--panel-2); display: flex; flex-direction: column; align-items: center; gap: 8px; }',
       '.scai-modal-bg { position: fixed; inset: 0; z-index: 9999; background: rgba(15,23,42,0.58); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px; }',
       '.scai-modal { width: min(1040px, 100%); max-height: 92vh; overflow: auto; border-radius: 16px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); box-shadow: 0 20px 50px rgba(15,23,42,0.22); padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
-      '.scai-live-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 14px; align-items: start; }',
+      '.scai-live-grid { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(320px, 1fr); gap: 14px; align-items: start; }',
       '.scai-live-screen { position: relative; width: 100%; min-width: 0; max-width: 100%; aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-2); background: #0f172a; cursor: pointer; display: flex; align-items: center; justify-content: center; }',
       '.scai-live-screen img { width: 100%; height: 100%; object-fit: contain; display: block; background: #0f172a; }',
-      '.scai-live-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; text-align: center; padding: 20px; color: var(--muted); background: var(--panel-2); width: 100%; height: 100%; font-size: 12.5px; }',
+      '.scai-live-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; text-align: center; padding: 18px 20px; color: var(--muted); background: var(--panel-2); width: 100%; height: 100%; font-size: 12.5px; }',
+      '.scai-live-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 2px; }',
+      '.scai-live-step { font-size: 11px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 3px 9px; font-weight: 500; }',
       '.scai-live-top { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; flex-wrap: wrap; }',
       '.scai-live-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: rgba(15,23,42,0.78); color: #f8fafc; backdrop-filter: blur(4px); font-family: "IBM Plex Mono", monospace; }',
       '.scai-live-pill.ok { background: rgba(15,138,153,0.88); }',
-      '.scai-remote-box { min-width: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }',
-      '.scai-remote-lbl { font-size: 11.5px; font-weight: 700; color: var(--muted); }',
+      '.scai-remote-box { min-width: 0; border-radius: 13px; border: 1px solid var(--line); background: var(--panel-2); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }',
+      '.scai-step-head { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; color: var(--text); }',
+      '.scai-step-num { width: 20px; height: 20px; border-radius: 99px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-family: "IBM Plex Mono", monospace; }',
       '.scai-remote-pills { display: flex; flex-wrap: wrap; gap: 6px; }',
-      '.scai-remote-pill { min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500; }',
+      '.scai-remote-pill { min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500; transition: all 130ms ease; }',
+      '.scai-remote-pill:hover { border-color: var(--accent); color: var(--accent); }',
       '.scai-remote-pill.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }',
+      '.scai-shift-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }',
+      '.scai-shift-pill { min-height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--muted); cursor: pointer; font-size: 11px; font-weight: 500; transition: all 120ms ease; }',
+      '.scai-shift-pill:hover { border-color: var(--accent); color: var(--accent); }',
+      '.scai-shift-pill.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }',
+      '.scai-route-pill { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); font-size: 11.5px; color: var(--text); font-weight: 600; }',
+      '.scai-case-nav { display: inline-flex; align-items: center; gap: 5px; }',
       '@media (max-width: 920px) { .scai-monitor-grid, .scai-live-grid { grid-template-columns: 1fr; } }',
       '@media (max-width: 620px) { .scai-monitor-screens { grid-template-columns: 1fr; } }'
     ].join('\n');
@@ -458,7 +477,10 @@
     var cmdSending = false;
     var lastCmdSentAt = 0;
     var lastKnownEventsFound = -1;
-    var remoteMode = 'live';
+    var remoteMode = 'playback';
+    var remoteMission = 'plate_person';
+    var remoteTargetPlate = '';
+    var remoteTargetColor = '';
     var remotePreset = 'all';
     var remoteCam = 'FD-OD-2-7';
     var remoteDate = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
@@ -572,12 +594,15 @@
           command: {
             op: op,
             mode: mode,
+            mission: remoteMission,
             date: remoteDate,
             startTime: remoteStart,
             endTime: remoteEnd,
             cameras: cams,
             workers: workers,
-            durationMin: mode === 'playback' ? calcRangeMinutes(remoteStart, remoteEnd) : 0
+            durationMin: mode === 'playback' ? calcRangeMinutes(remoteStart, remoteEnd) : 0,
+            targetPlate: remoteTargetPlate.trim(),
+            targetColor: remoteMission === 'person_only' ? remoteTargetColor : ''
           }
         });
         if (res && res.command) {
@@ -748,29 +773,28 @@
           ? (agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agState === 'standby' ? 'เครื่องกล้องออนไลน์ · พร้อมรับคำสั่ง' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'installing' ? 'กำลังติดตั้งระบบบนเครื่องกล้อง…' : 'เครื่องกล้องออนไลน์ · ' + (ag.mode === 'live' ? 'ดูสด AI' : ag.mode === 'test' ? 'ดึงภาพสด' : 'สแกนย้อนหลัง'))
           : (stats.total > 0 ? 'พร้อมใช้งาน · มีข้อมูลตรวจจับ' : 'รอเครื่องกล้องเชื่อมต่อ'));
 
-      /* 1. White Main-Site Command Header + Full Live Agent Status + 4 KPIs */
+      /* 1. White Main-Site Command Header + Full Live Agent Status + 4 Clickable KPIs */
       html += '<section class="scai-hero">'
-        + '<div class="scai-hero-top">'
-        + '<div style="display:flex;flex-direction:column;gap:10px;">'
-        + '<div style="min-width:0;">'
+        + '<div class="scai-hero-bar">'
+        + '<div style="min-width:0;display:flex;flex-direction:column;gap:4px;">'
         + '<div class="scai-title-row">'
-        + '<span style="font-size:19px;">📹</span>'
-        + '<b style="font-size:16.5px;letter-spacing:-0.2px;color:var(--text);">SOC Vision AI · ระบบตรวจจับทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
+        + '<span style="font-size:18px;">📹</span>'
+        + '<b style="font-size:16px;letter-spacing:-0.2px;color:var(--text);">SOC Vision AI</b>'
         + '<span class="scai-badge-live ' + agBadgeCls + '"><span class="scai-dot"></span><span>' + escapeHtml(agBadgeText) + '</span></span>'
         + '</div>'
-        + '<div class="scai-tele" style="margin-top:5px;">'
-        + '<span>เครื่องบันทึก: <b>NVR6 (' + NVR_IP + ')</b></span>'
-        + '<span>กล้องทั้งหมด: <b>18 ตัว</b> (เก็บป้าย 3 · ผสม 4 · ลานจอด 11)</span>'
-        + '<span>ทะเบียนเจ้าหน้าที่: <b>' + staffList.length + ' คัน</b></span>'
+        + '<div class="scai-tele">'
+        + '<span><b>NVR6 (' + NVR_IP + ')</b></span>'
+        + '<span><b>18 กล้องเชื่อมต่อเนื่อง</b> (ป้าย 3 · ผสม 4 · ลานจอด 11)</span>'
+        + '<span>รายชื่อเจ้าหน้าที่: <b>' + staffList.length + ' คัน</b></span>'
         + '</div></div>'
         + '<div class="scai-actions">'
-        + '<button type="button" class="scai-btn ' + (demoMode ? 'warn' : 'primary') + '" data-scai="toggle-demo">' + (demoMode ? '✕ ปิดพรีวิวตัวอย่าง' : '🧪 พรีวิวตัวอย่างหน้าจอ') + '</button>'
-        + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้าภาพ captures</button>'
         + '<button type="button" class="scai-btn" data-scai="toggle-staff">🪪 ทะเบียนเจ้าหน้าที่ (' + staffList.length + ')</button>'
-        + '<button type="button" class="scai-btn" data-scai="toggle-agent">⚙️ วิธีเชื่อมเครื่องกล้อง</button>'
         + '<button type="button" class="scai-btn" data-scai="export-excel" ' + (!visible.length ? 'disabled' : '') + '>📊 Excel</button>'
         + '<button type="button" class="scai-btn soft" data-scai="refresh" ' + (loading ? 'disabled' : '') + '>↻ รีเฟรช</button>'
-        + '</div></div></div>';
+        + '<button type="button" class="scai-btn ' + (demoMode ? 'warn' : '') + '" data-scai="toggle-demo">' + (demoMode ? '✕ ปิดพรีวิว' : '🧪 พรีวิว') + '</button>'
+        + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้า</button>'
+        + '<button type="button" class="scai-btn" data-scai="toggle-agent">⚙️ คู่มือ</button>'
+        + '</div></div>';
 
       /* Full Live Agent Status Bar + Job Range & ETA (clean light surface) */
       var demoLf = demoMode ? buildDemoLiveFrame(demoTick) : null;
@@ -820,6 +844,9 @@
           agRangeTxt = 'สแตนด์บายพร้อมรับคำสั่งจากหน้าเว็บ (เลือกกล้องและกดสั่งงานด้านล่างได้เลย)';
         }
       }
+      if (effAg && effAg.mission && MISSION_LABELS[effAg.mission]) {
+        agRangeTxt += (agRangeTxt ? ' · ' : '') + 'ภารกิจ: ' + MISSION_LABELS[effAg.mission];
+      }
       var agElapsedSec = (effAg && effAg.startedAt && effState === 'running') ? Math.max(0, Math.round((Date.now() - Number(effAg.startedAt)) / 1000)) : 0;
       var agEtaSec = (effAg && typeof effAg.etaSec === 'number') ? effAg.etaSec : -1;
       var agEtaTxt = effState === 'done'
@@ -830,7 +857,7 @@
             : (effAg && effAg.mode === 'live' && agDurMin === 0 ? 'ทำงานต่อเนื่องจนกว่าจะกดหยุด' : 'กำลังคำนวณเวลาคงเหลือ…'))
           : '');
       var agTimeAgo = !effAg ? '—' : (demoMode ? 'จำลองสดทุก 2 วิ' : (agAgeSec < 60 ? ('อัปเดต ' + agAgeSec + ' วิที่แล้ว') : agAgeSec < 3600 ? ('อัปเดต ' + Math.round(agAgeSec / 60) + ' นาทีที่แล้ว') : ('อัปเดตเวลา ' + formatTime(effAg.updatedAt) + ' น.')));
-      html += '<div class="scai-status-bar">'
+      html += '<div class="scai-status-bar" style="border-left-color:' + agDotColor + ';">'
         + '<div class="scai-status-row">'
         + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
         + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:' + agDotColor + ';"><span style="width:9px;height:9px;border-radius:99px;background:' + agDotColor + ';"></span>'
@@ -858,10 +885,10 @@
         + '</div>';
 
       html += '<div class="scai-kpis">'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรวจจับทั้งหมด</span><span class="scai-kpi-val" style="color:var(--accent);">' + stats.total + '</span><span class="scai-kpi-sub">ยืนยันแล้ว ' + stats.verified + ' · แจ้งตรวจ ' + stats.alert + '</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรงทะเบียนเจ้าหน้าที่</span><span class="scai-kpi-val" style="color:var(--ok);">' + stats.staff + '</span><span class="scai-kpi-sub">จับคู่อัตโนมัติจากรายชื่อเจ้าหน้าที่</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">รถภายนอก / รอตรวจ</span><span class="scai-kpi-val" style="color:var(--warn);">' + stats.unknown + '</span><span class="scai-kpi-sub">ยังไม่พบชื่อในรายชื่อเจ้าหน้าที่</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">หลักฐานครบ 2 ช็อต</span><span class="scai-kpi-val" style="color:#0284c7;">' + stats.dual + '</span><span class="scai-kpi-sub">มีทั้งภาพป้ายทะเบียน + คนลงจากรถ</span></div>'
+        + '<button type="button" class="scai-kpi ' + (activeTab === 'all' && !activeCam ? 'is-active' : '') + '" data-scai="kpi-tab" data-tab="all" style="border-top-color:var(--accent);"><span class="scai-kpi-lbl">ตรวจจับทั้งหมด</span><span class="scai-kpi-val" style="color:var(--accent);">' + stats.total + '</span><span class="scai-kpi-sub">ยืนยันแล้ว ' + stats.verified + ' · แจ้งตรวจ ' + stats.alert + '</span></button>'
+        + '<button type="button" class="scai-kpi ' + (activeTab === 'staff' ? 'is-active' : '') + '" data-scai="kpi-tab" data-tab="staff" style="border-top-color:var(--ok);"><span class="scai-kpi-lbl">ตรงทะเบียนเจ้าหน้าที่</span><span class="scai-kpi-val" style="color:var(--ok);">' + stats.staff + '</span><span class="scai-kpi-sub">จับคู่อัตโนมัติจากรายชื่อ</span></button>'
+        + '<button type="button" class="scai-kpi ' + (activeTab === 'unknown' ? 'is-active' : '') + '" data-scai="kpi-tab" data-tab="unknown" style="border-top-color:var(--warn);"><span class="scai-kpi-lbl">รถภายนอก / รอตรวจ</span><span class="scai-kpi-val" style="color:var(--warn);">' + stats.unknown + '</span><span class="scai-kpi-sub">คลิกเพื่อกรองเฉพาะเคสนี้</span></button>'
+        + '<button type="button" class="scai-kpi ' + (activeTab === 'dual' ? 'is-active' : '') + '" data-scai="kpi-tab" data-tab="dual" style="border-top-color:#0284c7;"><span class="scai-kpi-lbl">หลักฐานครบ 2 ช็อต</span><span class="scai-kpi-val" style="color:#0284c7;">' + stats.dual + '</span><span class="scai-kpi-sub">มีทั้งภาพรถ/ป้าย + คนลงจากรถ</span></button>'
         + '</div></section>';
 
       if (apiError && !demoMode) {
@@ -927,34 +954,70 @@
       } else {
         html += '<div class="scai-live-empty">'
           + '<span style="font-size:28px;">📡</span>'
-          + '<b style="color:var(--text);">ยังไม่มีภาพสดจากกล้อง NVR6</b>'
-          + '<span>เปิดแอป <b>START_SOC_AI (v5)</b> ที่เครื่องกล้องไว้ แล้วกด <b>📸 ภาพสด 1 เฟรม</b> หรือ <b>▶ สั่งเครื่องกล้องเริ่มทำงาน</b> ด้านขวา ภาพจริงจากกล้องพร้อมกรอบ AI จะเด้งขึ้นจอนี้ทันที</span>'
-          + '</div>';
+          + '<b style="color:var(--text);font-size:13.5px;">จอภาพสดจากกล้อง NVR6 (อัปเดตทุก ~2 วินาที)</b>'
+          + '<span style="max-width:420px;line-height:1.5;">เปิดแอป <b>START_SOC_AI</b> ค้างไว้ที่เครื่องกล้อง แล้วเลือกช่วงเวลา·ภารกิจ·กล้องด้านขวา กด <b>▶ สั่งเครื่องกล้องเริ่มทำงาน</b> ภาพจริงพร้อมกรอบ AI จะขึ้นจอนี้ทันที</span>'
+          + '<div class="scai-live-steps">'
+          + '<span class="scai-live-step">① เปิดแอปที่เครื่องกล้อง</span>'
+          + '<span class="scai-live-step">② ตั้งค่าภารกิจด้านขวา</span>'
+          + '<span class="scai-live-step">③ กดสั่งเริ่ม — ดูผลสดที่นี่</span>'
+          + '</div></div>';
       }
 
       html += '</div>'
         + '<div class="scai-remote-box">'
-        + '<div style="display:flex;flex-direction:column;gap:9px;">'
-        + '<div><div class="scai-remote-lbl">1. เลือกโหมดการทำงาน</div>'
-        + '<div class="scai-remote-pills" style="margin-top:5px;">'
-        + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'live' ? 'active' : '') + '" data-scai="remote-mode" data-mode="live">📡 ดูสด + กรอบ AI</button>'
+        + '<div style="display:flex;flex-direction:column;gap:10px;">'
+        + '<div><div class="scai-step-head"><span class="scai-step-num">1</span><span>ช่วงเวลา &amp; แหล่งภาพ</span></div>'
+        + '<div class="scai-remote-pills" style="margin-top:6px;">'
         + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'playback' ? 'active' : '') + '" data-scai="remote-mode" data-mode="playback">⏪ สแกนย้อนหลัง</button>'
+        + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'live' ? 'active' : '') + '" data-scai="remote-mode" data-mode="live">📡 ดูสดต่อเนื่อง</button>'
         + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'test' ? 'active' : '') + '" data-scai="remote-mode" data-mode="test">📸 ภาพสด 1 เฟรม</button>'
-        + '</div></div>';
+        + '</div>';
 
       if (remoteMode === 'playback') {
-        html += '<div><div class="scai-remote-lbl">2. ช่วงเวลาย้อนหลัง ' + (pbRangeMin > 0 ? ('<span style="color:var(--accent);">(รวม ' + pbRangeMin + ' นาที)</span>') : '') + '</div>'
-          + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;align-items:center;">'
+        html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;align-items:center;">'
           + '<input type="date" data-scai="remote-date" class="scai-input" value="' + escapeHtml(remoteDate) + '" style="min-height:31px;width:136px;">'
-          + '<input type="time" data-scai="remote-start" class="scai-input" value="' + escapeHtml(remoteStart) + '" style="min-height:31px;width:96px;">'
+          + '<input type="time" data-scai="remote-start" class="scai-input" value="' + escapeHtml(remoteStart) + '" style="min-height:31px;width:94px;">'
           + '<span style="font-size:12px;color:var(--muted);">ถึง</span>'
-          + '<input type="time" data-scai="remote-end" class="scai-input" value="' + escapeHtml(remoteEnd) + '" style="min-height:31px;width:96px;">'
-          + '</div></div>';
+          + '<input type="time" data-scai="remote-end" class="scai-input" value="' + escapeHtml(remoteEnd) + '" style="min-height:31px;width:94px;">'
+          + (pbRangeMin > 0 ? '<span style="font-size:11.5px;font-weight:700;color:var(--accent);">รวม ' + pbRangeMin + ' นาที</span>' : '')
+          + '</div>'
+          + '<div class="scai-shift-pills">'
+          + [
+              { s: '06:00', e: '08:00', l: 'เช้า 06–08' },
+              { s: '08:00', e: '12:00', l: 'สาย 08–12' },
+              { s: '12:00', e: '17:00', l: 'บ่าย 12–17' },
+              { s: '17:00', e: '20:00', l: 'เย็น 17–20' }
+            ].map(function (sh) {
+              var actSh = remoteStart === sh.s && remoteEnd === sh.e;
+              return '<button type="button" class="scai-shift-pill ' + (actSh ? 'active' : '') + '" data-scai="remote-shift" data-start="' + sh.s + '" data-end="' + sh.e + '">' + sh.l + '</button>';
+            }).join('')
+          + '</div>';
+      }
+      html += '</div>';
+
+      if (remoteMode !== 'test') {
+        html += '<div><div class="scai-step-head"><span class="scai-step-num">2</span><span>ภารกิจ AI (โหมดตรวจจับ)</span></div>'
+          + '<div class="scai-remote-pills" style="margin-top:6px;">'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMission === 'plate_person' ? 'active' : '') + '" data-scai="remote-mission" data-mission="plate_person">🚗 จับทะเบียน + คนลงจากรถ</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMission === 'plate_only' ? 'active' : '') + '" data-scai="remote-mission" data-mission="plate_only">🪪 จับป้ายทะเบียน</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMission === 'person_only' ? 'active' : '') + '" data-scai="remote-mission" data-mission="person_only">🚶 จับบุคคล</button>'
+          + '</div>';
+        if (remoteMission === 'person_only') {
+          html += '<div class="scai-shift-pills" style="align-items:center;">'
+            + '<span style="font-size:11px;color:var(--muted);font-weight:600;">👕 สีเสื้อ:</span>'
+            + ['', 'ดำ', 'ขาว', 'แดง', 'น้ำเงิน', 'เขียว', 'เหลือง'].map(function (col) {
+                return '<button type="button" class="scai-shift-pill ' + (remoteTargetColor === col ? 'active' : '') + '" data-scai="remote-target-color" data-color="' + col + '">' + (col || 'ทุกสี') + '</button>';
+              }).join('')
+            + '</div>';
+        } else {
+          html += '<input type="text" data-scai="remote-target-plate" class="scai-input" value="' + escapeHtml(remoteTargetPlate) + '" placeholder="🎯 ตามหาทะเบียนเฉพาะ (ไม่บังคับ เช่น 8794)" style="margin-top:6px;width:100%;min-height:31px;font-size:12px;">';
+        }
+        html += '</div>';
       }
 
-      html += '<div><div class="scai-remote-lbl">' + (remoteMode === 'playback' ? '3.' : '2.') + ' เลือกกล้องที่ให้ AI ดู</div>';
+      html += '<div><div class="scai-step-head"><span class="scai-step-num">' + (remoteMode === 'test' ? '2' : '3') + '</span><span>เลือกกล้องที่ให้ AI ดู</span></div>';
       if (remoteMode !== 'test') {
-        html += '<div class="scai-remote-pills" style="margin-top:5px;">'
+        html += '<div class="scai-remote-pills" style="margin-top:6px;">'
           + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'all' ? 'active' : '') + '" data-scai="remote-preset" data-preset="all">ครบ 18 กล้อง (ตามต่อเนื่อง)</button>'
           + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'hybrid' ? 'active' : '') + '" data-scai="remote-preset" data-preset="hybrid">4 กล้องผสม</button>'
           + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'plate' ? 'active' : '') + '" data-scai="remote-preset" data-preset="plate">3 กล้องป้าย</button>'
@@ -970,8 +1033,8 @@
       }
       var selCamCount = remoteMode === 'test' ? 1 : (resolveRemoteCameras(remotePreset, remoteCam).length || CAMERAS.length);
       html += '</div>'
-        + '<div style="font-size:11.5px;line-height:1.5;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 10px;">'
-        + escapeHtml(estimateJobTiming(remoteMode, selCamCount, pbRangeMin))
+        + '<div style="font-size:11.5px;line-height:1.5;color:var(--text);background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:9px;padding:7px 10px;">'
+        + escapeHtml(estimateJobTiming(remoteMode, selCamCount, pbRangeMin, remoteMission))
         + '</div></div>';
 
       html += '<div style="display:flex;flex-direction:column;gap:7px;padding-top:8px;border-top:1px solid var(--line);">'
@@ -990,15 +1053,25 @@
               : '<span style="color:var(--accent);font-weight:600;">⏳ ส่งคำสั่งแล้ว รอเครื่องกล้องรับภายใน ~4 วินาที…</span>')
             : (agOnline
               ? '<span style="color:var(--ok);">● เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' ออนไลน์พร้อมรับคำสั่งทันที</span>'
-              : '<span>💡 เปิดแอป <b>START_SOC_AI (v5)</b> ค้างไว้ที่เครื่องกล้องเพื่อให้รับคำสั่งจากเว็บได้ตลอด</span>')))
+              : '<span>💡 เปิดแอป <b>START_SOC_AI</b> ค้างไว้ที่เครื่องกล้องเพื่อให้รับคำสั่งจากเว็บได้ตลอด</span>')))
         + '</div></div></div></div></section>';
 
-      /* 2. Dedicated Detail Monitor Screen + Detection Timeline */
+      /* 2. Dedicated Detail Monitor Screen + Case Nav + Detection Timeline */
+      var selIdx = selectedEv ? visible.findIndex(function (x) { return x.id === selectedEv.id; }) : -1;
       html += '<section class="scai-panel scai-monitor-anchor">'
         + '<div class="scai-panel-head">'
-        + '<div><b style="font-size:14.5px;color:var(--text);">📺 จอมอนิเตอร์ตรวจละเอียด</b>'
-        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">แสดงภาพหลักฐานคู่ พร้อมจุดกล้อง เวลาที่พบ และเส้นทางตรวจสอบละเอียด</span></div>'
-        + (selectedEv ? ('<button type="button" class="scai-btn soft" data-scai="zoom-ev" data-id="' + escapeHtml(selectedEv.id) + '" style="min-height:30px;padding:0 11px;">🔍 ขยายเต็มจอ</button>') : '')
+        + '<div><b style="font-size:14.5px;color:var(--text);">📺 จอมอนิเตอร์ตรวจละเอียดเคส</b>'
+        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">ภาพหลักฐานคู่ (ทะเบียน + คนลงจากรถ) พร้อมเส้นทางกล้องและเวลาที่พบ</span></div>'
+        + (selectedEv
+          ? ('<div class="scai-case-nav">'
+            + (visible.length > 1
+              ? ('<button type="button" class="scai-btn" data-scai="prev-ev" style="min-height:30px;padding:0 9px;" ' + (selIdx <= 0 ? 'disabled' : '') + '>◀</button>'
+                + '<span style="font-size:11.5px;color:var(--muted);font-family:\'IBM Plex Mono\',monospace;padding:0 4px;">เคส ' + (selIdx + 1) + '/' + visible.length + '</span>'
+                + '<button type="button" class="scai-btn" data-scai="next-ev" style="min-height:30px;padding:0 9px;" ' + (selIdx >= visible.length - 1 ? 'disabled' : '') + '>▶</button>')
+              : '')
+            + '<button type="button" class="scai-btn soft" data-scai="zoom-ev" data-id="' + escapeHtml(selectedEv.id) + '" style="min-height:30px;padding:0 11px;">🔍 ขยายเต็มจอ</button>'
+            + '</div>')
+          : '')
         + '</div>';
 
       if (selectedEv) {
@@ -1029,6 +1102,7 @@
           + '</span>'
           + (selectedEv.plateConf ? ('<span class="scai-conf">ความแม่นยำ AI ' + selectedEv.plateConf + '%</span>') : '')
           + '</div>'
+          + '<div class="scai-route-pill"><span>🛣️ ' + escapeHtml(camWithCh(selectedEv.entryCam)) + (selectedEv.parkCam && selectedEv.parkCam !== selectedEv.entryCam ? (' → ' + escapeHtml(camWithCh(selectedEv.parkCam))) : '') + '</span><span style="color:var(--muted);font-weight:500;">· ' + escapeHtml(selectedEv.zone || 'ไม่ระบุโซน') + '</span></div>'
           + (selectedEv.vehicleType || selectedEv.vehicleColor ? ('<div style="font-size:12px;color:var(--muted);">🚗 ลักษณะรถ: <b style="color:var(--text);">' + escapeHtml([selectedEv.vehicleType, selectedEv.vehicleColor].filter(Boolean).join(' สี')) + '</b></div>') : '')
           + '<div class="scai-timeline">'
           + '<div class="scai-tl-item"><span class="scai-tl-dot"></span><span class="scai-tl-title">① จุดจับป้ายทะเบียน</span><span class="scai-tl-sub">กล้อง <b style="color:var(--text);">' + escapeHtml(camWithCh(selectedEv.entryCam)) + '</b> · เวลา <b style="color:var(--text);">' + escapeHtml(selTime) + '</b> (' + escapeHtml(selDate) + ')</span></div>'
@@ -1290,6 +1364,22 @@
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="set-tab"]'), function (b) {
         b.addEventListener('click', function () { activeTab = b.getAttribute('data-tab') || 'all'; render(); });
       });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="kpi-tab"]'), function (b) {
+        b.addEventListener('click', function () {
+          var t = b.getAttribute('data-tab') || 'all';
+          activeTab = t;
+          if (t === 'all') activeCam = '';
+          render();
+        });
+      });
+      var prevEvBtn = container.querySelector('[data-scai="prev-ev"]');
+      if (prevEvBtn) prevEvBtn.addEventListener('click', function () {
+        if (selIdx > 0 && visible[selIdx - 1]) { selectedId = visible[selIdx - 1].id; editingId = ''; render(); }
+      });
+      var nextEvBtn = container.querySelector('[data-scai="next-ev"]');
+      if (nextEvBtn) nextEvBtn.addEventListener('click', function () {
+        if (selIdx >= 0 && selIdx < visible.length - 1 && visible[selIdx + 1]) { selectedId = visible[selIdx + 1].id; editingId = ''; render(); }
+      });
 
       function selectEventRow(id) {
         if (!id) return;
@@ -1309,8 +1399,23 @@
       });
 
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-mode"]'), function (b) {
-        b.addEventListener('click', function () { remoteMode = b.getAttribute('data-mode') || 'live'; render(); });
+        b.addEventListener('click', function () { remoteMode = b.getAttribute('data-mode') || 'playback'; render(); });
       });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-mission"]'), function (b) {
+        b.addEventListener('click', function () { remoteMission = b.getAttribute('data-mission') || 'plate_person'; render(); });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-shift"]'), function (b) {
+        b.addEventListener('click', function () {
+          remoteStart = b.getAttribute('data-start') || '06:00';
+          remoteEnd = b.getAttribute('data-end') || '08:00';
+          render();
+        });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-target-color"]'), function (b) {
+        b.addEventListener('click', function () { remoteTargetColor = b.getAttribute('data-color') || ''; render(); });
+      });
+      var remTargetPlateIn = container.querySelector('[data-scai="remote-target-plate"]');
+      if (remTargetPlateIn) remTargetPlateIn.addEventListener('input', function () { remoteTargetPlate = remTargetPlateIn.value; });
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-preset"]'), function (b) {
         b.addEventListener('click', function () { remotePreset = b.getAttribute('data-preset') || 'all'; render(); });
       });
