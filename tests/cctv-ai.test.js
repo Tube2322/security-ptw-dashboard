@@ -64,7 +64,14 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const unauth = await api.handleAction({ action: 'list' }, {}, env, deps);
   assert.strictEqual(unauth.status, 401);
 
-  /* Local Python agent ingests with x-cctv-key */
+  /* Local Python agent sends heartbeat & ingests with x-cctv-key */
+  const hb = await api.handleAction({
+    action: 'heartbeat',
+    status: { state: 'running', mode: 'playback', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16' }
+  }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
+  assert.strictEqual(hb.status, 200);
+  assert.strictEqual(hb.body.agentStatus.doneCams, 5);
+
   const ing = await api.handleAction({
     action: 'ingest',
     event: { id: 'det1', date: '2026-12-18', plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 95, entryCam: 'FD-OD-2-7', parkCam: 'FD-OD-2-4', carImg: 'data:image/jpeg;base64,abc', personImg: 'data:image/jpeg;base64,def' }
@@ -76,6 +83,7 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const listed = await api.handleAction({ action: 'list', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
   assert.strictEqual(listed.status, 200);
   assert.strictEqual(listed.body.events.length, 1);
+  assert.strictEqual(listed.body.agentStatus.currentCam, 'FD-OD-2-7');
 
   const upd = await api.handleAction({
     action: 'update', id: 'det1', date: '2026-12-18', patch: { status: 'verified', staffName: 'คุณสมชาย' }
@@ -87,5 +95,5 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const del = await api.handleAction({ action: 'delete', id: 'det1', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
   assert.strictEqual(del.status, 200);
   assert.strictEqual(del.body.deleted, 1);
-  assert.strictEqual(store.length, 0);
+  assert.strictEqual(store.filter((b) => b.pathname.startsWith('cctv-ai/events/')).length, 0);
 });

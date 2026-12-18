@@ -10,6 +10,7 @@ import base64
 import csv
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -53,14 +54,54 @@ os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 csv_lock = threading.Lock()
 ocr_lock = threading.Lock()
 plate_pool_lock = threading.Lock()
+status_lock = threading.Lock()
 recent_plates = []  # [{ts, plate, conf, cam, car_b64, car_path}]
+AGENT_STATE = {"done_cams": 0, "events_found": 0, "host": socket.gethostname()[:40], "device": "CPU"}
+
+
+def send_heartbeat(cfg, state, mode, date_str, start_t="", end_t="", current_cam="", message=""):
+    api_url = str(cfg.get("api_url") or "").strip()
+    api_key = str(cfg.get("cctv_ai_key") or "").strip()
+    if not api_url or not api_key:
+        return False
+    with status_lock:
+        payload = {
+            "action": "heartbeat",
+            "status": {
+                "state": state,
+                "mode": mode,
+                "date": date_str,
+                "startTime": start_t,
+                "endTime": end_t,
+                "currentCam": current_cam,
+                "doneCams": AGENT_STATE["done_cams"],
+                "totalCams": len(CAMERAS),
+                "eventsFound": AGENT_STATE["events_found"],
+                "device": AGENT_STATE["device"],
+                "host": AGENT_STATE["host"],
+                "message": message[:200],
+            },
+        }
+    try:
+        r = requests.post(api_url, json=payload, headers={"x-cctv-key": api_key, "Content-Type": "application/json"}, timeout=8)
+        return r.ok
+    except Exception:
+        return False
 
 
 def load_config(path):
     if not os.path.exists(path):
-        print(f"[ERROR] ไม่พบไฟล์ {path} — กรุณาก๊อป config.example.json เป็น config.json แล้วใส่รหัส NVR")
-        sys.exit(1)
-    with open(path, "r", encoding="utf-8") as f:
+        alt = path + ".json"
+        if os.path.exists(alt):
+            try:
+                os.replace(alt, path)
+                print(f"[INFO] แก้ชื่อไฟล์ {alt} -> {path} ให้อัตโนมัติแล้ว")
+            except Exception:
+                path = alt
+        else:
+            print(f"[ERROR] ไม่พบไฟล์ {path} — กรุณาก๊อป config.example.json เป็น config.json แล้วใส่รหัส NVR")
+            sys.exit(1)
+    with open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
 
 
@@ -151,15 +192,21 @@ def match_recent_plate(ev_ts, window_sec=180):
         return best
 
 
-def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, out_dir):
+def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, out_dir, start_t="", end_t=""):
     # Plate & hybrid cams use Main Stream (1) for sharp plates; park-only uses Sub Stream (2) in live mode
     stream_code = 1 if (cam["role"] in ("plate", "hybrid") or mode == "playback") else 2
     url = build_rtsp_url(cfg, cam["ch"], mode, stream_code, start_dt, end_dt)
-    print(f"[START] {cam['id']} (D{cam['ch']} · {cam['role']}) -> {mode}")
+    cam_label = f"{cam['id']} (D{cam['ch']})"
+    print(f"[START] {cam_label} · {cam['role']} -> {mode}", flush=True)
+    send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"กำลังสแกนกล้อง {cam_label}")
 
     cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
     if not cap.isOpened():
-        print(f"[ERR] เปิดกล้อง {cam['id']} (D{cam['ch']}) ไม่ได้ — เช็กสิทธิ์/ช่วงเวลา")
+        msg = f"เปิดกล้อง {cam_label} ไม่ได้ (เช็กรหัส NVR หรือช่วงเวลา)"
+        print(f"[ERR] {msg}", flush=True)
+        with status_lock:
+            AGENT_STATE["done_cams"] += 1
+        send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, msg)
         return
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
@@ -259,13 +306,24 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
                     }
                     save_csv(out_dir, [dt_obj.strftime("%H:%M:%S"), date_str, ev["plate"], conf, entry_cam, cam["id"], cam["zone"], car_path, p_path])
                     pushed = push_to_web(cfg, ev)
-                    print(f"[{dt_obj.strftime('%H:%M:%S')}] ✓ {cam['id']} จับคนลงจากรถ ทะเบียน='{ev['plate']}' {'(ขึ้นเว็บแล้ว)' if pushed else '(เซฟในเครื่องแล้ว)'}")
+                    with status_lock:
+                        AGENT_STATE["events_found"] += 1
+                    send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"จับได้ {ev['plate']} ที่ {cam_label}")
+                    print(f"[{dt_obj.strftime('%H:%M:%S')}] ✓ {cam['id']} จับคนลงจากรถ ทะเบียน='{ev['plate']}' {'(ขึ้นเว็บแล้ว)' if pushed else '(เซฟในเครื่องแล้ว)'}", flush=True)
 
     cap.release()
-    print(f"[DONE] {cam['id']} (D{cam['ch']})")
+    with status_lock:
+        AGENT_STATE["done_cams"] += 1
+    print(f"[DONE] {cam_label}", flush=True)
+    send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"สแกน {cam_label} เสร็จแล้ว")
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="SOC Parking AI Vision Agent (18 NVR6 cameras)")
     ap.add_argument("--config", default="config.json")
     ap.add_argument("--mode", choices=["playback", "live"], default="playback")
@@ -277,7 +335,9 @@ def main():
 
     cfg = load_config(args.config)
     use_gpu = torch.cuda.is_available()
-    print(f"=== SOC Parking AI Vision ({args.mode.upper()}) | Device: {'NVIDIA GPU' if use_gpu else 'CPU'} ===")
+    AGENT_STATE["device"] = "NVIDIA GPU" if use_gpu else "CPU"
+    print(f"=== SOC Parking AI Vision ({args.mode.upper()}) | Device: {AGENT_STATE['device']} ===", flush=True)
+    send_heartbeat(cfg, "running", args.mode, args.date, args.start, args.end, "", "กำลังโหลดโมเดล YOLO11 + EasyOCR (รอบแรก ~1-2 นาที)...")
 
     out_dir = os.path.join("captures", args.date)
     os.makedirs(out_dir, exist_ok=True)
@@ -293,11 +353,14 @@ def main():
         ordered = [c for c in CAMERAS if c["role"] in ("plate", "hybrid")] + [c for c in CAMERAS if c["role"] == "park"]
         workers = max(1, min(args.workers, 6))
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "playback", args.date, start_dt, end_dt, out_dir) for cam in ordered]
+            futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "playback", args.date, start_dt, end_dt, out_dir, args.start, args.end) for cam in ordered]
             for f in futs:
                 f.result()
-        print(f"=== สแกนย้อนหลัง {args.date} ({args.start}-{args.end}) ครบ 18 กล้องแล้ว | ดูผลที่ {out_dir}/log.csv หรือหน้า ฟีเจอร์CCTV ===")
+        done_msg = f"สแกนย้อนหลัง {args.date} ({args.start}-{args.end}) ครบ 18 กล้องแล้ว พบ {AGENT_STATE['events_found']} รายการ"
+        print(f"=== {done_msg} ===", flush=True)
+        send_heartbeat(cfg, "done", "playback", args.date, args.start, args.end, "", done_msg)
     else:
+        send_heartbeat(cfg, "running", "live", args.date, "", "", "18 กล้อง", "กำลังเฝ้าดูเรียลไทม์ 18 กล้อง...")
         with ThreadPoolExecutor(max_workers=len(CAMERAS)) as ex:
             futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir) for cam in CAMERAS]
             for f in futs:
