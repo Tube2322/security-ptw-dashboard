@@ -287,7 +287,10 @@ class SocAiApp:
                     cams = cmd.get("cameras") if isinstance(cmd.get("cameras"), list) else []
                     workers = int(cmd.get("workers") or 2)
                     dur_min = int(cmd.get("durationMin") or 0)
-                    self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} cams={','.join(cams) if cams else 'ALL 18'} dur={dur_min}m")
+                    mission = str(cmd.get("mission") or "plate_person")
+                    t_plate = str(cmd.get("targetPlate") or "").strip()
+                    t_color = str(cmd.get("targetColor") or "").strip()
+                    self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} mission={mission} cams={','.join(cams) if cams else 'ALL 18'} target={t_plate or t_color or '-'}")
                     if op == "stop":
                         self.stop_job(remote=True, cmd_id=cid)
                         last_standby_hb = time.time()
@@ -304,7 +307,7 @@ class SocAiApp:
                             self.root.after(0, lambda v=str(cmd["startTime"]): self.start_var.set(v))
                         if cmd.get("endTime"):
                             self.root.after(0, lambda v=str(cmd["endTime"]): self.end_var.set(v))
-                        self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dm=dur_min, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""): self.start_job(m, cameras=cs, workers=w, cmd_id=ci, duration_min=dm, date_override=dt, start_override=st, end_override=en))
+                        self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dm=dur_min, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""), ms=mission, tp=t_plate, tc=t_color: self.start_job(m, cameras=cs, workers=w, cmd_id=ci, duration_min=dm, date_override=dt, start_override=st, end_override=en, mission=ms, target_plate=tp, target_color=tc))
             first_poll = False
             time.sleep(4.0)
 
@@ -325,7 +328,7 @@ class SocAiApp:
             self.btn_stop.config(state="normal" if busy else "disabled")
         self.root.after(0, _upd)
 
-    def start_job(self, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override=""):
+    def start_job(self, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override="", mission="plate_person", target_plate="", target_color=""):
         with self.job_lock:
             if self.running:
                 return
@@ -338,7 +341,7 @@ class SocAiApp:
             self.set_buttons(True)
             threading.Thread(
                 target=self._worker,
-                args=(cfg, mode, list(cameras or []), int(workers or 3), str(cmd_id or ""), int(duration_min or 0), date_override, start_override, end_override),
+                args=(cfg, mode, list(cameras or []), int(workers or 3), str(cmd_id or ""), int(duration_min or 0), date_override, start_override, end_override, str(mission or "plate_person"), str(target_plate or ""), str(target_color or "")),
                 daemon=True,
             ).start()
 
@@ -400,7 +403,7 @@ class SocAiApp:
             pass
         return [pip_name for _, pip_name in REQUIRED_PKGS]
 
-    def _worker(self, cfg, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override=""):
+    def _worker(self, cfg, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override="", mission="plate_person", target_plate="", target_color=""):
         date_str = (date_override or self.date_var.get()).strip() or datetime.now().strftime("%Y-%m-%d")
         start_t = (start_override or self.start_var.get()).strip() or "06:00"
         end_t = (end_override or self.end_var.get()).strip() or "08:00"
@@ -454,11 +457,15 @@ class SocAiApp:
             self.log("[RUN] " + run_msg)
             send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg, last_cmd_id=cmd_id, total_cams=total_cams, started_at=started_ms, duration_min=eff_dur_min)
 
-            cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", str(max(1, min(6, workers)))]
+            cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--mission", mission, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", str(max(1, min(6, workers)))]
             if cam_list:
                 cmd += ["--cameras", ",".join(cam_list)]
             if cmd_id:
                 cmd += ["--cmd-id", cmd_id]
+            if target_plate:
+                cmd += ["--target-plate", target_plate]
+            if target_color:
+                cmd += ["--target-color", target_color]
             if mode == "live" and eff_dur_min > 0:
                 cmd += ["--duration-min", str(eff_dur_min)]
             rc, last_line = self._run_cmd(cmd)

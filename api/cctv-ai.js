@@ -55,18 +55,22 @@ function normalizeCommand(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
   const op = ['start', 'stop', 'snapshot'].includes(c.op) ? c.op : 'start';
   const mode = ['live', 'playback', 'test'].includes(c.mode) ? c.mode : 'live';
+  const mission = ['plate_person', 'plate_only', 'person_only'].includes(c.mission) ? c.mission : 'plate_person';
   const workers = Math.max(1, Math.min(6, Math.round(Number(c.workers) || 2)));
   const durationMin = Math.max(0, Math.min(720, Math.round(Number(c.durationMin) || 0)));
   return {
     id: sanitizeId(c.id || ('cmd_' + Date.now().toString(36))),
     op,
     mode,
+    mission,
     date: sanitizeDate(c.date) || '',
     startTime: cleanStr(c.startTime, 12),
     endTime: cleanStr(c.endTime, 12),
     cameras: cleanCameras(c.cameras),
     workers,
     durationMin,
+    targetPlate: cleanStr(c.targetPlate, 32),
+    targetColor: cleanStr(c.targetColor, 20),
     createdAt: Date.now()
   };
 }
@@ -233,6 +237,7 @@ async function handleAction(body, headers, env, deps) {
       state: cleanStr(s.state || 'running', 24),
       mode: cleanStr(s.mode, 24),
       date: sanitizeDate(s.date) || '',
+      mission: ['plate_person', 'plate_only', 'person_only'].includes(s.mission) ? s.mission : '',
       startTime: cleanStr(s.startTime, 12),
       endTime: cleanStr(s.endTime, 12),
       currentCam: cleanStr(s.currentCam, 48),
