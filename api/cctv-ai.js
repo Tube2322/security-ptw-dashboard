@@ -133,17 +133,36 @@ function normalizeEvent(raw) {
   };
 }
 
+const USER_CACHE = new Map();
+const USER_CACHE_TTL_MS = 60 * 1000;
+
+function clearUserCache() {
+  USER_CACHE.clear();
+}
+
 async function verifySupabaseUser(authHeader) {
   const m = /^Bearer\s+(.+)$/i.exec(String(authHeader || '').trim());
   if (!m) return null;
+  const jwt = m[1];
+  const now = Date.now();
+  const cached = USER_CACHE.get(jwt);
+  if (cached && cached.expiresAt > now) return cached.user;
   try {
     const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
-      headers: { apikey: PUBLISHABLE, Authorization: 'Bearer ' + m[1] },
+      headers: { apikey: PUBLISHABLE, Authorization: 'Bearer ' + jwt },
       signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) return null;
     const user = await res.json().catch(() => null);
-    return user && user.id ? user : null;
+    if (user && user.id) {
+      if (USER_CACHE.size >= 200) {
+        const firstKey = USER_CACHE.keys().next().value;
+        if (firstKey !== undefined) USER_CACHE.delete(firstKey);
+      }
+      USER_CACHE.set(jwt, { user, expiresAt: now + USER_CACHE_TTL_MS });
+      return user;
+    }
+    return null;
   } catch (_) {
     return null;
   }
@@ -411,3 +430,4 @@ module.exports = async function handler(req, res) {
 
 module.exports.handleAction = handleAction;
 module.exports.normalizeEvent = normalizeEvent;
+module.exports.clearUserCache = clearUserCache;

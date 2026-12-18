@@ -778,7 +778,7 @@
       var selectedEv = visible.filter(function (x) { return x.id === selectedId; })[0] || visible[0] || null;
       var ag = agentStatus;
       var agAgeSec = ag && ag.updatedAt ? Math.max(0, Math.round((Date.now() - Number(ag.updatedAt)) / 1000)) : 999999;
-      var agOnline = !!(ag && agAgeSec < 120);
+      var agOnline = !!(ag && agAgeSec < 240);
       var agState = ag ? String(ag.state || '') : '';
       var agBadgeCls = demoMode ? 'is-demo'
         : agState === 'error' ? 'is-err'
@@ -950,7 +950,7 @@
       html += '<section class="scai-panel">'
         + '<div class="scai-panel-head">'
         + '<div><b style="font-size:14.5px;color:var(--text);">📡 จอสดจากกล้อง NVR6 &amp; รีโมตสั่งงานเครื่องกล้อง</b>'
-        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">' + (demoMode ? 'กำลังแสดงภาพจำลองการทำงานสดของ AI (กด "ปิดพรีวิวตัวอย่าง" เพื่อสั่งงานกล้องจริง)' : 'เห็นภาพจริงจากกล้องพร้อมกรอบ AI อัปเดตทุก ~2 วินาที พร้อมบอกช่วงเวลาและเวลาจบงาน') + '</span></div>'
+        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">' + (demoMode ? 'กำลังแสดงภาพจำลองการทำงานสดของ AI (กด "ปิดพรีวิวตัวอย่าง" เพื่อสั่งงานกล้องจริง)' : 'เห็นภาพจริงจากกล้องพร้อมกรอบ AI อัปเดตทุก ~4 วินาที พร้อมบอกช่วงเวลาและเวลาจบงาน') + '</span></div>'
         + (lf && lf.img ? '<button type="button" class="scai-btn soft" data-scai="zoom-live" style="min-height:29px;padding:0 10px;">🔍 ขยายจอสด</button>' : '')
         + '</div>'
         + '<div class="scai-live-grid">'
@@ -972,7 +972,7 @@
       } else {
         html += '<div class="scai-live-empty">'
           + '<span style="font-size:28px;">📡</span>'
-          + '<b style="color:var(--text);font-size:13.5px;">จอภาพสดจากกล้อง NVR6 (อัปเดตทุก ~2 วินาที)</b>'
+          + '<b style="color:var(--text);font-size:13.5px;">จอภาพสดจากกล้อง NVR6 (อัปเดตทุก ~4 วินาที)</b>'
           + '<span style="max-width:420px;line-height:1.5;">เปิดแอป <b>START_SOC_AI</b> ค้างไว้ที่เครื่องกล้อง แล้วเลือกช่วงเวลา·ภารกิจ·กล้องด้านขวา กด <b>▶ สั่งเครื่องกล้องเริ่มทำงาน</b> ภาพจริงพร้อมกรอบ AI จะขึ้นจอนี้ทันที</span>'
           + '<div class="scai-live-steps">'
           + '<span class="scai-live-step">① เปิดแอปที่เครื่องกล้อง</span>'
@@ -1068,7 +1068,7 @@
           : (agentCommand && cmdAgeSec < 300
             ? (cmdAcked
               ? '<span style="color:var(--ok);font-weight:600;">✓ เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' รับคำสั่งล่าสุดแล้ว</span>'
-              : '<span style="color:var(--accent);font-weight:600;">⏳ ส่งคำสั่งแล้ว รอเครื่องกล้องรับภายใน ~4 วินาที…</span>')
+              : '<span style="color:var(--accent);font-weight:600;">⏳ ส่งคำสั่งแล้ว รอเครื่องกล้องรับภายใน ~12 วินาที…</span>')
             : (agOnline
               ? '<span style="color:var(--ok);">● เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' ออนไลน์พร้อมรับคำสั่งทันที</span>'
               : '<span>💡 เปิดแอป <b>START_SOC_AI</b> ค้างไว้ที่เครื่องกล้องเพื่อให้รับคำสั่งจากเว็บได้ตลอด</span>')))
@@ -1575,11 +1575,16 @@
 
     render();
     loadEvents(false);
+    // Idle timer: lightweight live_status every 30s (auto-triggers loadEvents only when eventsFound increases)
     var pollTimer = setInterval(function () {
       if (destroyed || demoMode || editingId || lightboxEv || liveLightbox) return;
       if (typeof document !== 'undefined' && document.hidden) return;
-      loadEvents(true);
-    }, 12000);
+      var st = agentStatus && agentStatus.state;
+      var recentlySent = (Date.now() - lastCmdSentAt) < 45000;
+      if (st !== 'running' && st !== 'installing' && !recentlySent) {
+        pollLiveStatus();
+      }
+    }, 30000);
     var livePollTimer = setInterval(function () {
       if (destroyed) return;
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -1595,7 +1600,7 @@
       if (st === 'running' || st === 'installing' || recentlySent) {
         pollLiveStatus();
       }
-    }, 2000);
+    }, 4000);
 
     return {
       refresh: function () { loadEvents(false); },

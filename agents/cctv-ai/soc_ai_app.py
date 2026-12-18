@@ -267,7 +267,7 @@ class SocAiApp:
                 time.sleep(5)
                 continue
             now = time.time()
-            if not self.running and (now - last_standby_hb) >= 25.0:
+            if not self.running and (now - last_standby_hb) >= 120.0:
                 last_standby_hb = now
                 send_heartbeat(
                     cfg, "standby", "", self.date_var.get().strip(), self.start_var.get().strip(), self.end_var.get().strip(),
@@ -310,7 +310,7 @@ class SocAiApp:
                             self.root.after(0, lambda v=str(cmd["endTime"]): self.end_var.set(v))
                         self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dm=dur_min, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""), ms=mission, tp=t_plate, tc=t_color: self.start_job(m, cameras=cs, workers=w, cmd_id=ci, duration_min=dm, date_override=dt, start_override=st, end_override=en, mission=ms, target_plate=tp, target_color=tc))
             first_poll = False
-            time.sleep(4.0)
+            time.sleep(12.0)
 
     def log(self, text):
         def _append():
