@@ -58,7 +58,49 @@ status_lock = threading.Lock()
 preview_lock = threading.Lock()
 last_preview_ts = [0.0]
 recent_plates = []  # [{ts, plate, conf, cam, car_b64, car_path}]
-AGENT_STATE = {"done_cams": 0, "total_cams": len(CAMERAS), "events_found": 0, "host": socket.gethostname()[:40], "device": "CPU", "last_cmd_id": "", "cameras": []}
+AGENT_STATE = {
+    "done_cams": 0,
+    "total_cams": len(CAMERAS),
+    "events_found": 0,
+    "host": socket.gethostname()[:40],
+    "device": "CPU",
+    "last_cmd_id": "",
+    "cameras": [],
+    "started_at": 0,
+    "duration_min": 0,
+    "clip_time": "",
+    "cam_progress": {},
+    "frame_seq": 0,
+    "mode": "",
+}
+
+
+def compute_job_metrics():
+    """Called under status_lock. Returns (progress_pct, eta_sec)."""
+    started = float(AGENT_STATE.get("started_at") or 0)
+    elapsed_sec = max(0.0, (time.time() * 1000.0 - started) / 1000.0) if started > 0 else 0.0
+    mode = AGENT_STATE.get("mode", "")
+    if mode == "playback":
+        total = float(max(1, AGENT_STATE.get("total_cams") or 1))
+        active_sum = sum(float(v) for v in AGENT_STATE.get("cam_progress", {}).values())
+        frac = (float(AGENT_STATE.get("done_cams") or 0) + active_sum) / total
+        pct = int(round(max(0.0, min(100.0, frac * 100.0))))
+        if pct >= 100:
+            eta = 0
+        elif pct >= 2 and elapsed_sec > 0:
+            eta = int(round(elapsed_sec * (100.0 - pct) / float(pct)))
+        else:
+            eta = -1
+        return pct, eta
+    if mode == "live" and int(AGENT_STATE.get("duration_min") or 0) > 0:
+        total_s = float(AGENT_STATE["duration_min"]) * 60.0
+        pct = int(round(max(0.0, min(100.0, (elapsed_sec / total_s) * 100.0))))
+        eta = max(0, int(round(total_s - elapsed_sec)))
+        return pct, eta
+    if mode == "test":
+        pct = 100 if int(AGENT_STATE.get("done_cams") or 0) >= 1 else 15
+        return pct, (0 if pct == 100 else 3)
+    return 0, -1
 
 
 def send_heartbeat(cfg, state, mode, date_str, start_t="", end_t="", current_cam="", message="", preview_img="", preview_cam="", preview_at=0, cars=0, persons=0):
@@ -67,6 +109,9 @@ def send_heartbeat(cfg, state, mode, date_str, start_t="", end_t="", current_cam
     if not api_url or not api_key:
         return False
     with status_lock:
+        pct, eta = compute_job_metrics()
+        if state == "done":
+            pct, eta = 100, 0
         st_obj = {
             "state": state,
             "mode": mode,
@@ -81,6 +126,12 @@ def send_heartbeat(cfg, state, mode, date_str, start_t="", end_t="", current_cam
             "host": AGENT_STATE["host"],
             "lastCmdId": AGENT_STATE["last_cmd_id"],
             "cameras": AGENT_STATE["cameras"],
+            "startedAt": AGENT_STATE["started_at"],
+            "durationMin": AGENT_STATE["duration_min"],
+            "clipTime": AGENT_STATE["clip_time"],
+            "progressPct": pct,
+            "etaSec": eta,
+            "frameSeq": AGENT_STATE["frame_seq"],
             "message": message[:200],
         }
         if preview_img:
@@ -138,7 +189,7 @@ def encode_jpg_b64(frame, max_w=720, quality=72):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
 
-def annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_tid=None):
+def annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_tid=None, pct=0):
     h, w = frame.shape[:2]
     max_w = 640
     scale = (max_w / float(w)) if w > max_w else 1.0
@@ -162,19 +213,23 @@ def annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_ti
 
     # Compact ASCII HUD strip (OpenCV putText only renders ASCII cleanly)
     dt_str = datetime.fromtimestamp(sim_ts or time.time()).strftime("%H:%M:%S")
-    hud = f"{cam_label} | {mode.upper()} {dt_str} | CAR:{len(cars)} PERSON:{len(persons)}"
+    pct_txt = f" | {pct}%" if pct > 0 else ""
+    hud = f"{cam_label} | {mode.upper()} {dt_str} | CAR:{len(cars)} PERSON:{len(persons)}{pct_txt}"
     cv2.rectangle(img, (0, 0), (img.shape[1], 24), (20, 26, 36), -1)
-    cv2.putText(img, hud, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (235, 248, 255), 1, cv2.LINE_AA)
-    return encode_jpg_b64(img, max_w=640, quality=62)
+    cv2.putText(img, hud, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (235, 248, 255), 1, cv2.LINE_AA)
+    return encode_jpg_b64(img, max_w=640, quality=58)
 
 
 def maybe_push_preview(cfg, frame, cam_label, mode, date_str, start_t, end_t, sim_ts, cars, persons, plates_by_tid=None, force=False, message=""):
     now = time.time()
     with preview_lock:
-        if not force and (now - last_preview_ts[0]) < 3.0:
+        if not force and (now - last_preview_ts[0]) < 1.8:
             return False
         last_preview_ts[0] = now
-    b64 = annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_tid)
+    with status_lock:
+        AGENT_STATE["frame_seq"] += 1
+        pct, _ = compute_job_metrics()
+    b64 = annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_tid, pct=pct)
     if not b64:
         return False
     msg = message or f"กำลังตรวจ {cam_label} · พบรถ {len(cars)} คัน · คน {len(persons)} คน"
@@ -277,6 +332,9 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
     while True:
         if max_sec > 0 and (time.time() - started_wall) >= max_sec:
             break
+        if mode == "live" and AGENT_STATE["duration_min"] > 0 and AGENT_STATE["started_at"] > 0:
+            if (time.time() * 1000.0 - AGENT_STATE["started_at"]) >= AGENT_STATE["duration_min"] * 60000.0:
+                break
         ok, frame = cap.read()
         if not ok:
             if mode == "playback":
@@ -296,12 +354,19 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
             if frame_idx % frame_stride != 0:
                 continue
             sim_ts = (start_dt + timedelta(seconds=frame_idx / fps)).timestamp()
+            total_clip_sec = max(1.0, (end_dt - start_dt).total_seconds())
+            cam_frac = max(0.0, min(1.0, (sim_ts - start_dt.timestamp()) / total_clip_sec))
+            with status_lock:
+                AGENT_STATE["cam_progress"][cam["id"]] = cam_frac
+                AGENT_STATE["clip_time"] = datetime.fromtimestamp(sim_ts).strftime("%H:%M:%S")
         else:
             now = time.time()
             if now - last_wall < step_sec:
                 continue
             last_wall = now
             sim_ts = now
+            with status_lock:
+                AGENT_STATE["clip_time"] = datetime.fromtimestamp(sim_ts).strftime("%H:%M:%S")
 
         res = model.track(frame, persist=True, classes=[0, 2, 3, 7], conf=0.45, verbose=False)[0]
         persons, cars = [], []
@@ -382,6 +447,7 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
     cap.release()
     if count_done:
         with status_lock:
+            AGENT_STATE["cam_progress"].pop(cam["id"], None)
             AGENT_STATE["done_cams"] += 1
         print(f"[DONE] {cam_label}", flush=True)
         send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, cam_label, f"สแกน {cam_label} เสร็จแล้ว")
@@ -402,6 +468,7 @@ def main():
     ap.add_argument("--workers", type=int, default=3, help="จำนวนกล้องที่สแกนพร้อมกันในโหมดย้อนหลัง")
     ap.add_argument("--cameras", default="", help="รายการรหัสกล้องคั่นด้วยคอมมา เช่น FD-OD-2-7,FD-OD-1-1 (ว่าง = ครบ 18 กล้อง)")
     ap.add_argument("--cmd-id", default="", help="รหัสคำสั่งจากหน้าเว็บ (สำหรับยืนยันรับคำสั่ง)")
+    ap.add_argument("--duration-min", type=int, default=0, help="ระยะเวลาดูสดเป็นนาที (0 = ต่อเนื่องจนกว่าจะหยุด)")
     args = ap.parse_args()
 
     wanted = [c.strip().upper() for c in str(args.cameras or "").split(",") if c.strip()]
@@ -409,13 +476,26 @@ def main():
     if not selected_cams:
         selected_cams = list(CAMERAS)
 
+    start_dt = datetime.strptime(f"{args.date} {args.start}", "%Y-%m-%d %H:%M") if args.mode == "playback" else None
+    end_dt = datetime.strptime(f"{args.date} {args.end}", "%Y-%m-%d %H:%M") if args.mode == "playback" else None
+    if start_dt and end_dt and end_dt <= start_dt:
+        end_dt = end_dt + timedelta(days=1)
+
     cfg = load_config(args.config)
     use_gpu = torch.cuda.is_available()
     AGENT_STATE["device"] = "NVIDIA GPU" if use_gpu else "CPU"
+    AGENT_STATE["mode"] = args.mode
+    AGENT_STATE["started_at"] = int(time.time() * 1000)
     AGENT_STATE["total_cams"] = 1 if args.mode == "test" else len(selected_cams)
     AGENT_STATE["last_cmd_id"] = str(args.cmd_id or "").strip()
     AGENT_STATE["cameras"] = [c["id"] for c in selected_cams]
-    print(f"=== SOC Parking AI Vision ({args.mode.upper()}) | Device: {AGENT_STATE['device']} | Cams: {len(selected_cams)} ===", flush=True)
+    if args.mode == "playback" and start_dt and end_dt:
+        AGENT_STATE["duration_min"] = max(1, int(round((end_dt - start_dt).total_seconds() / 60.0)))
+    elif args.mode == "live":
+        AGENT_STATE["duration_min"] = max(0, int(args.duration_min or 0))
+    else:
+        AGENT_STATE["duration_min"] = 0
+    print(f"=== SOC Parking AI Vision ({args.mode.upper()}) | Device: {AGENT_STATE['device']} | Cams: {len(selected_cams)} | Duration: {AGENT_STATE['duration_min']}m ===", flush=True)
     send_heartbeat(cfg, "running", args.mode, args.date, args.start, args.end, "", f"กำลังเตรียมระบบ AI ({len(selected_cams)} กล้อง)...")
 
     out_dir = os.path.join("captures", args.date)
@@ -444,8 +524,11 @@ def main():
         test_path = os.path.join(out_dir, f"test_{cam['id']}.jpg")
         cv2.imwrite(test_path, frame)
         now_ts = time.time()
-        preview_b64 = annotate_preview(frame, cam_label, "snapshot", now_ts, [], [])
-        AGENT_STATE["done_cams"] = 1
+        with status_lock:
+            AGENT_STATE["frame_seq"] += 1
+            AGENT_STATE["clip_time"] = datetime.fromtimestamp(now_ts).strftime("%H:%M:%S")
+            AGENT_STATE["done_cams"] = 1
+        preview_b64 = annotate_preview(frame, cam_label, "snapshot", now_ts, [], [], pct=100)
         msg = f"ดึงภาพสดจากกล้อง {cam_label} สำเร็จ ({w}x{h}) — แสดงบนจอมอนิเตอร์เว็บแล้ว"
         print(f"[OK] {msg}", flush=True)
         send_heartbeat(cfg, "done", "test", args.date, "", "", cam_label, msg, preview_img=preview_b64, preview_cam=cam_label, preview_at=int(now_ts * 1000))
@@ -453,9 +536,6 @@ def main():
 
     model_path = cfg.get("yolo_model", "yolo11n.pt")
     reader = easyocr.Reader(["th", "en"], gpu=use_gpu)
-
-    start_dt = datetime.strptime(f"{args.date} {args.start}", "%Y-%m-%d %H:%M") if args.mode == "playback" else None
-    end_dt = datetime.strptime(f"{args.date} {args.end}", "%Y-%m-%d %H:%M") if args.mode == "playback" else None
 
     if args.mode == "playback":
         # Run plate & hybrid cameras first so entry plates populate recent_plates before parking cams match them
@@ -470,7 +550,8 @@ def main():
         send_heartbeat(cfg, "done", "playback", args.date, args.start, args.end, "", done_msg)
     else:
         cam_desc = f"{len(selected_cams)} กล้อง" if len(selected_cams) > 1 else f"{selected_cams[0]['id']} (D{selected_cams[0]['ch']})"
-        send_heartbeat(cfg, "running", "live", args.date, "", "", cam_desc, f"กำลังดูสดพร้อมกรอบ AI ({cam_desc})...")
+        dur_txt = f" · ตั้งเวลา {AGENT_STATE['duration_min']} นาที" if AGENT_STATE["duration_min"] > 0 else " · ต่อเนื่อง"
+        send_heartbeat(cfg, "running", "live", args.date, "", "", cam_desc, f"กำลังดูสดพร้อมกรอบ AI ({cam_desc}{dur_txt})...")
         if len(selected_cams) <= 4 or use_gpu:
             with ThreadPoolExecutor(max_workers=len(selected_cams)) as ex:
                 futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir) for cam in selected_cams]
@@ -481,10 +562,16 @@ def main():
             patrol_workers = max(1, min(args.workers, 3))
             patrol_sec = 20
             while True:
+                if AGENT_STATE["duration_min"] > 0 and (time.time() * 1000.0 - AGENT_STATE["started_at"]) >= AGENT_STATE["duration_min"] * 60000.0:
+                    break
                 with ThreadPoolExecutor(max_workers=patrol_workers) as ex:
                     futs = [ex.submit(process_camera, cam, cfg, YOLO(model_path), reader, "live", args.date, None, None, out_dir, "", "", patrol_sec, False) for cam in selected_cams]
                     for f in futs:
                         f.result()
+        if AGENT_STATE["duration_min"] > 0:
+            done_msg = f"ดูสดครบ {AGENT_STATE['duration_min']} นาทีแล้ว ({cam_desc}) พบ {AGENT_STATE['events_found']} รายการ"
+            print(f"=== {done_msg} ===", flush=True)
+            send_heartbeat(cfg, "done", "live", args.date, "", "", cam_desc, done_msg)
 
 
 if __name__ == "__main__":

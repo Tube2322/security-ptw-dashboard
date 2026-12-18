@@ -82,7 +82,7 @@ def load_config_safe():
         return None, f"อ่าน config.json ไม่ได้: {ex}"
 
 
-def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", message="", last_cmd_id="", total_cams=18):
+def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", message="", last_cmd_id="", total_cams=18, started_at=0, duration_min=0):
     if not cfg:
         return
     api_url = str(cfg.get("api_url") or "").strip()
@@ -104,6 +104,8 @@ def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", messa
             "device": "Launcher",
             "host": HOST_NAME,
             "lastCmdId": str(last_cmd_id or "")[:48],
+            "startedAt": int(started_at or 0),
+            "durationMin": int(duration_min or 0),
             "message": str(message)[:200],
         },
     }).encode("utf-8")
@@ -284,7 +286,8 @@ class SocAiApp:
                     mode = str(cmd.get("mode") or ("test" if op == "snapshot" else "live"))
                     cams = cmd.get("cameras") if isinstance(cmd.get("cameras"), list) else []
                     workers = int(cmd.get("workers") or 2)
-                    self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} cams={','.join(cams) if cams else 'ALL 18'}")
+                    dur_min = int(cmd.get("durationMin") or 0)
+                    self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} cams={','.join(cams) if cams else 'ALL 18'} dur={dur_min}m")
                     if op == "stop":
                         self.stop_job(remote=True, cmd_id=cid)
                         last_standby_hb = time.time()
@@ -301,7 +304,7 @@ class SocAiApp:
                             self.root.after(0, lambda v=str(cmd["startTime"]): self.start_var.set(v))
                         if cmd.get("endTime"):
                             self.root.after(0, lambda v=str(cmd["endTime"]): self.end_var.set(v))
-                        self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""): self.start_job(m, cameras=cs, workers=w, cmd_id=ci, date_override=dt, start_override=st, end_override=en))
+                        self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dm=dur_min, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""): self.start_job(m, cameras=cs, workers=w, cmd_id=ci, duration_min=dm, date_override=dt, start_override=st, end_override=en))
             first_poll = False
             time.sleep(4.0)
 
@@ -322,7 +325,7 @@ class SocAiApp:
             self.btn_stop.config(state="normal" if busy else "disabled")
         self.root.after(0, _upd)
 
-    def start_job(self, mode, cameras=None, workers=3, cmd_id="", date_override="", start_override="", end_override=""):
+    def start_job(self, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override=""):
         with self.job_lock:
             if self.running:
                 return
@@ -335,7 +338,7 @@ class SocAiApp:
             self.set_buttons(True)
             threading.Thread(
                 target=self._worker,
-                args=(cfg, mode, list(cameras or []), int(workers or 3), str(cmd_id or ""), date_override, start_override, end_override),
+                args=(cfg, mode, list(cameras or []), int(workers or 3), str(cmd_id or ""), int(duration_min or 0), date_override, start_override, end_override),
                 daemon=True,
             ).start()
 
@@ -397,12 +400,22 @@ class SocAiApp:
             pass
         return [pip_name for _, pip_name in REQUIRED_PKGS]
 
-    def _worker(self, cfg, mode, cameras=None, workers=3, cmd_id="", date_override="", start_override="", end_override=""):
+    def _worker(self, cfg, mode, cameras=None, workers=3, cmd_id="", duration_min=0, date_override="", start_override="", end_override=""):
         date_str = (date_override or self.date_var.get()).strip() or datetime.now().strftime("%Y-%m-%d")
         start_t = (start_override or self.start_var.get()).strip() or "06:00"
         end_t = (end_override or self.end_var.get()).strip() or "08:00"
         cam_list = list(cameras or [])
         total_cams = 1 if mode == "test" else (len(cam_list) if cam_list else 18)
+        started_ms = int(time.time() * 1000)
+        eff_dur_min = int(duration_min or 0)
+        if mode == "playback":
+            try:
+                t1 = datetime.strptime(start_t, "%H:%M")
+                t2 = datetime.strptime(end_t, "%H:%M")
+                diff_m = int(round((t2 - t1).total_seconds() / 60.0))
+                eff_dur_min = diff_m if diff_m > 0 else (diff_m + 1440)
+            except Exception:
+                eff_dur_min = 120
         try:
             py_exe = self.ensure_python_312(cfg, mode, date_str, start_t, end_t)
             if not py_exe:
@@ -439,13 +452,15 @@ class SocAiApp:
             run_msg = f"กำลังรัน AI โหมด{mode_txt}..."
             self.set_status(run_msg, "#34d399")
             self.log("[RUN] " + run_msg)
-            send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg, last_cmd_id=cmd_id, total_cams=total_cams)
+            send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg, last_cmd_id=cmd_id, total_cams=total_cams, started_at=started_ms, duration_min=eff_dur_min)
 
             cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", str(max(1, min(6, workers)))]
             if cam_list:
                 cmd += ["--cameras", ",".join(cam_list)]
             if cmd_id:
                 cmd += ["--cmd-id", cmd_id]
+            if mode == "live" and eff_dur_min > 0:
+                cmd += ["--duration-min", str(eff_dur_min)]
             rc, last_line = self._run_cmd(cmd)
             if not self.running:
                 self.set_status("หยุดการทำงานแล้ว — พร้อมรับคำสั่งใหม่จากเว็บ", "#fbbf24")
