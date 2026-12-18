@@ -326,7 +326,7 @@ def main():
             pass
     ap = argparse.ArgumentParser(description="SOC Parking AI Vision Agent (18 NVR6 cameras)")
     ap.add_argument("--config", default="config.json")
-    ap.add_argument("--mode", choices=["playback", "live"], default="playback")
+    ap.add_argument("--mode", choices=["playback", "live", "test"], default="playback")
     ap.add_argument("--date", default=datetime.now().strftime("%Y-%m-%d"), help="YYYY-MM-DD (ค.ศ.)")
     ap.add_argument("--start", default="06:00", help="HH:MM")
     ap.add_argument("--end", default="08:00", help="HH:MM")
@@ -341,6 +341,34 @@ def main():
 
     out_dir = os.path.join("captures", args.date)
     os.makedirs(out_dir, exist_ok=True)
+
+    if args.mode == "test":
+        cam = next((c for c in CAMERAS if c["ch"] == 16), CAMERAS[0])
+        cam_label = f"{cam['id']} (D{cam['ch']})"
+        url = build_rtsp_url(cfg, cam["ch"], "live", 1)
+        print(f"[TEST] กำลังทดสอบเชื่อมต่อกล้อง {cam_label} ที่ NVR {cfg.get('nvr_ip')}...", flush=True)
+        send_heartbeat(cfg, "running", "test", args.date, "", "", cam_label, f"กำลังทดสอบเชื่อมต่อกล้อง {cam_label}...")
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+        if not cap.isOpened():
+            msg = f"ต่อกล้อง {cam_label} ไม่สำเร็จ — เช็กรหัส nvr_user / nvr_pass ใน config.json หรือ RTSP port 554"
+            print(f"[ERR] {msg}", flush=True)
+            send_heartbeat(cfg, "error", "test", args.date, "", "", cam_label, msg)
+            sys.exit(2)
+        ok, frame = cap.read()
+        cap.release()
+        if not ok or frame is None:
+            msg = f"เปิดช่อง {cam_label} ได้ แต่ดึงภาพเฟรมแรกไม่สำเร็จ"
+            print(f"[ERR] {msg}", flush=True)
+            send_heartbeat(cfg, "error", "test", args.date, "", "", cam_label, msg)
+            sys.exit(3)
+        h, w = frame.shape[:2]
+        test_path = os.path.join(out_dir, f"test_{cam['id']}.jpg")
+        cv2.imwrite(test_path, frame)
+        AGENT_STATE["done_cams"] = 1
+        msg = f"ทดสอบผ่าน! ต่อ NVR6 กล้อง {cam_label} สำเร็จ (ภาพ {w}x{h}) เซฟไว้ที่ {test_path}"
+        print(f"[OK] {msg}", flush=True)
+        send_heartbeat(cfg, "done", "test", args.date, "", "", cam_label, msg)
+        return
 
     model_path = cfg.get("yolo_model", "yolo11n.pt")
     reader = easyocr.Reader(["th", "en"], gpu=use_gpu)

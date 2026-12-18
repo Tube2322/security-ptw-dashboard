@@ -27,6 +27,41 @@ REQUIRED_PKGS = [
     ("easyocr", "easyocr"),
     ("requests", "requests"),
 ]
+NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def find_compatible_python():
+    """Return a Python 3.10-3.12 executable path (prebuilt wheels for torch/easyocr/scikit-image)."""
+    if (3, 10) <= sys.version_info[:2] <= (3, 12):
+        # Prefer python.exe over pythonw.exe for subprocess stdout capture
+        exe = sys.executable
+        if exe.lower().endswith("pythonw.exe"):
+            cand = exe[:-11] + "python.exe"
+            if os.path.exists(cand):
+                return cand
+        return exe
+    for ver in ("-3.12", "-3.11", "-3.10"):
+        try:
+            r = subprocess.run(
+                ["py", ver, "-c", "import sys; print(sys.executable)"],
+                capture_output=True, text=True, timeout=10, creationflags=NO_WIN,
+            )
+            p = (r.stdout or "").strip().splitlines()
+            if r.returncode == 0 and p and os.path.exists(p[-1]):
+                return p[-1]
+        except Exception:
+            pass
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        os.path.join(local, "Python", "pythoncore-3.12-64", "python.exe"),
+        os.path.join(local, "Programs", "Python", "Python312", "python.exe"),
+        os.path.join(local, "Python", "pythoncore-3.11-64", "python.exe"),
+        os.path.join(local, "Programs", "Python", "Python311", "python.exe"),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
 
 
 def load_config_safe():
@@ -117,6 +152,9 @@ class SocAiApp:
         self.btn_live = tk.Button(btns, text="📡 โหมดดูสดเรียลไทม์ (18 กล้อง)", command=lambda: self.start_job("live"), bg="#059669", fg="#ffffff", activebackground="#10b981", relief="flat", padx=14, pady=9, font=("Segoe UI", 10, "bold"), cursor="hand2")
         self.btn_live.pack(side="left", padx=(0, 8))
 
+        self.btn_test = tk.Button(btns, text="🧪 เทส 1 กล้อง (D16)", command=lambda: self.start_job("test"), bg="#4f46e5", fg="#ffffff", activebackground="#6366f1", relief="flat", padx=12, pady=9, font=("Segoe UI", 10, "bold"), cursor="hand2")
+        self.btn_test.pack(side="left", padx=(0, 8))
+
         self.btn_stop = tk.Button(btns, text="⏹ หยุด", command=self.stop_job, bg="#991b1b", fg="#ffffff", activebackground="#dc2626", relief="flat", padx=14, pady=9, font=("Segoe UI", 10, "bold"), state="disabled", cursor="hand2")
         self.btn_stop.pack(side="left")
 
@@ -146,6 +184,7 @@ class SocAiApp:
         def _upd():
             self.btn_play.config(state="disabled" if busy else "normal")
             self.btn_live.config(state="disabled" if busy else "normal")
+            self.btn_test.config(state="disabled" if busy else "normal")
             self.btn_stop.config(state="normal" if busy else "disabled")
         self.root.after(0, _upd)
 
@@ -177,18 +216,74 @@ class SocAiApp:
         self.proc = None
         return rc, last_line
 
+    def ensure_python_312(self, cfg, mode, date_str, start_t, end_t):
+        py_exe = find_compatible_python()
+        if py_exe:
+            self.log(f"[PYTHON] ใช้ Python 3.10-3.12 ที่: {py_exe}")
+            return py_exe
+        ver_str = f"{sys.version_info.major}.{sys.version_info.minor}"
+        msg = f"พบ Python {ver_str} ซึ่งใหม่เกินไปสำหรับไลบรารี AI — กำลังติดตั้ง Python 3.12 อัตโนมัติ (~30 วินาที)..."
+        self.set_status(msg, "#fbbf24")
+        self.log("[PYTHON] " + msg)
+        send_heartbeat(cfg, "installing", mode, date_str, start_t, end_t, msg)
+        try:
+            self._run_cmd(["py", "install", "3.12"])
+        except Exception as ex:
+            self.log(f"[PYTHON] py install 3.12 ข้าม: {ex}")
+        py_exe = find_compatible_python()
+        if not py_exe and self.running:
+            self.log("[PYTHON] ลองติดตั้ง Python 3.12 ผ่าน winget...")
+            try:
+                self._run_cmd(["winget", "install", "-e", "--id", "Python.Python.3.12", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+            except Exception as ex:
+                self.log(f"[PYTHON] winget ข้าม: {ex}")
+            py_exe = find_compatible_python()
+        if py_exe:
+            self.log(f"[PYTHON] ติดตั้ง Python 3.12 สำเร็จ: {py_exe}")
+            return py_exe
+        self.log("[ERROR] ติดตั้ง Python 3.12 อัตโนมัติไม่สำเร็จ — เปิด cmd แล้วพิมพ์: py install 3.12 หรือโหลด Python 3.12 จาก python.org")
+        return None
+
+    def _find_missing_pkgs(self, py_exe):
+        probe = (
+            "import importlib.util, json; "
+            "pkgs=[('cv2','opencv-python'),('ultralytics','ultralytics'),('easyocr','easyocr'),('requests','requests')]; "
+            "print(json.dumps([p for m,p in pkgs if importlib.util.find_spec(m) is None]))"
+        )
+        try:
+            r = subprocess.run([py_exe, "-c", probe], capture_output=True, text=True, timeout=20, creationflags=NO_WIN)
+            if r.returncode == 0 and (r.stdout or "").strip():
+                return json.loads(r.stdout.strip().splitlines()[-1])
+        except Exception:
+            pass
+        return [pip_name for _, pip_name in REQUIRED_PKGS]
+
     def _worker(self, cfg, mode):
         date_str = self.date_var.get().strip() or datetime.now().strftime("%Y-%m-%d")
         start_t = self.start_var.get().strip() or "06:00"
         end_t = self.end_var.get().strip() or "08:00"
         try:
-            missing = [pip_name for mod, pip_name in REQUIRED_PKGS if importlib.util.find_spec(mod) is None]
+            py_exe = self.ensure_python_312(cfg, mode, date_str, start_t, end_t)
+            if not py_exe:
+                err_msg = "ต้องใช้ Python 3.12 (เปิด cmd พิมพ์: py install 3.12)"
+                self.set_status(err_msg, "#f87171")
+                send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg)
+                return
+
+            if not self.running:
+                return
+
+            missing = self._find_missing_pkgs(py_exe)
             if missing:
-                msg = f"กำลังติดตั้งไลบรารี AI ครั้งแรก ({', '.join(missing)})... รอประมาณ 1-3 นาที"
+                msg = f"กำลังติดตั้งไลบรารี AI บน Python 3.12 ({', '.join(missing)})... รอประมาณ 1-3 นาที"
                 self.set_status(msg, "#fbbf24")
                 self.log("[INSTALL] " + msg)
                 send_heartbeat(cfg, "installing", mode, date_str, start_t, end_t, msg)
-                rc, last_line = self._run_cmd([sys.executable, "-m", "pip", "install", "--upgrade"] + missing)
+                # Ensure pip exists inside py_exe
+                chk_pip = subprocess.run([py_exe, "-m", "pip", "--version"], capture_output=True, text=True, creationflags=NO_WIN)
+                if chk_pip.returncode != 0:
+                    self._run_cmd([py_exe, "-m", "ensurepip", "--upgrade"])
+                rc, last_line = self._run_cmd([py_exe, "-m", "pip", "install", "--upgrade"] + missing)
                 if rc != 0:
                     err_msg = f"ติดตั้งไลบรารีไม่สำเร็จ: {last_line}"
                     self.set_status(err_msg, "#f87171")
@@ -198,18 +293,19 @@ class SocAiApp:
             if not self.running:
                 return
 
-            run_msg = f"กำลังรัน AI โหมด{'ย้อนหลัง ' + date_str + ' ' + start_t + '-' + end_t if mode == 'playback' else 'ดูสด 18 กล้อง'}..."
+            mode_txt = "ทดสอบ 1 กล้อง D16" if mode == "test" else ("ย้อนหลัง " + date_str + " " + start_t + "-" + end_t if mode == "playback" else "ดูสด 18 กล้อง")
+            run_msg = f"กำลังรัน AI โหมด{mode_txt}..."
             self.set_status(run_msg, "#34d399")
             self.log("[RUN] " + run_msg)
             send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg)
 
-            cmd = [sys.executable, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", "3"]
+            cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", "3"]
             rc, last_line = self._run_cmd(cmd)
             if not self.running:
                 self.set_status("หยุดการทำงานแล้ว", "#fbbf24")
                 send_heartbeat(cfg, "stopped", mode, date_str, start_t, end_t, "ผู้ใช้กดหยุดการทำงาน")
             elif rc == 0:
-                self.set_status("สแกนเสร็จสมบูรณ์ — ดูภาพทั้งหมดที่หน้า ฟีเจอร์CCTV บนเว็บได้เลย", "#34d399")
+                self.set_status("เสร็จสมบูรณ์ — ดูผลทั้งหมดที่หน้า ฟีเจอร์CCTV บนเว็บได้เลย", "#34d399")
             else:
                 err_msg = f"หยุดเพราะ error (code {rc}): {last_line}"
                 self.set_status(err_msg, "#f87171")
