@@ -169,3 +169,20 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   assert.strictEqual(del.body.deleted, 1);
   assert.strictEqual(store.filter((b) => b.pathname.startsWith('cctv-ai/events/')).length, 0);
 });
+
+test('SOCCctvAi power toggle persists disabled state in storage', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k)
+  };
+  assert.strictEqual(ui.DISABLED_STORAGE_KEY, 'soc_cctv_ai_disabled_v1');
+  assert.strictEqual(ui.isSystemDisabled(mockStorage), false);
+  ui.setSystemDisabled(true, mockStorage);
+  assert.strictEqual(mem.get(ui.DISABLED_STORAGE_KEY), '1');
+  assert.strictEqual(ui.isSystemDisabled(mockStorage), true);
+  ui.setSystemDisabled(false, mockStorage);
+  assert.strictEqual(mem.has(ui.DISABLED_STORAGE_KEY), false);
+  assert.strictEqual(ui.isSystemDisabled(mockStorage), false);
+});
