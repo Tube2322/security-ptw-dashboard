@@ -250,7 +250,7 @@ def annotate_preview(frame, cam_label, mode, sim_ts, cars, persons, plates_by_ti
 def maybe_push_preview(cfg, frame, cam_label, mode, date_str, start_t, end_t, sim_ts, cars, persons, plates_by_tid=None, force=False, message="", car_labels_by_tid=None, exit_links=None):
     now = time.time()
     with preview_lock:
-        if not force and (now - last_preview_ts[0]) < 1.8:
+        if not force and (now - last_preview_ts[0]) < 4.0:
             return False
         last_preview_ts[0] = now
     with status_lock:
@@ -407,7 +407,8 @@ def process_camera(cam, cfg, model, reader, mode, date_str, start_dt, end_dt, ou
         return
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
-    step_sec = float(cfg.get("sample_interval_sec", 0.7))
+    default_step = 0.6 if cam["role"] in ("plate", "hybrid") else 1.0
+    step_sec = float(cfg.get("sample_interval_sec") or default_step)
     frame_stride = max(1, int(round(fps * step_sec)))
     frame_idx = 0
     active_cars = {}
