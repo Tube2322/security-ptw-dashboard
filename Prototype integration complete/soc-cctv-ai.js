@@ -292,6 +292,7 @@
     var onFlash = typeof opts.onFlash === 'function' ? opts.onFlash : function () {};
 
     var events = [];
+    var agentStatus = null;
     var demoMode = false;
     var loading = false;
     var apiError = '';
@@ -342,6 +343,7 @@
       try {
         var data = await callApi({ action: 'list', date: activeDate });
         events = Array.isArray(data.events) ? data.events : [];
+        agentStatus = data.agentStatus || null;
       } catch (err) {
         apiError = err && err.message ? err.message : 'โหลดข้อมูลไม่สำเร็จ';
       } finally {
@@ -489,6 +491,16 @@
 
       var html = '<div class="scai-wrap">';
 
+      var ag = agentStatus;
+      var agAgeSec = ag && ag.updatedAt ? Math.max(0, Math.round((Date.now() - Number(ag.updatedAt)) / 1000)) : 999999;
+      var agOnline = !!(ag && agAgeSec < 120);
+      var agState = ag ? String(ag.state || '') : '';
+      var agBadgeText = demoMode
+        ? 'DEMO PREVIEW · ไม่บันทึกข้อมูลจริง'
+        : (agOnline
+          ? (agState === 'done' ? 'AGENT READY · สแกนครบแล้ว' : agState === 'error' ? 'AGENT ERROR · ดูข้อความด้านล่าง' : agState === 'installing' ? 'AGENT INSTALLING…' : 'AI AGENT ONLINE · ' + (ag.mode === 'live' ? 'LIVE' : 'PLAYBACK'))
+          : (stats.total > 0 ? 'AI FEED ACTIVE' : 'NVR6 ARMED · STANDBY'));
+
       /* 1. Futuristic Tactical Hero Header */
       html += '<section class="scai-hero">'
         + '<div class="scai-hero-top">'
@@ -497,7 +509,7 @@
         + '<span style="font-size:20px;">🛰️</span>'
         + '<b style="font-size:17px;letter-spacing:-0.2px;">SOC AI Vision · ระบบตรวจจับทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
         + '<span class="scai-badge-live ' + (demoMode ? 'is-demo' : '') + '"><span class="scai-dot"></span><span>'
-        + (demoMode ? 'DEMO PREVIEW · ไม่บันทึกข้อมูลจริง' : (stats.total > 0 ? 'AI FEED ACTIVE' : 'NVR6 ARMED · STANDBY'))
+        + escapeHtml(agBadgeText)
         + '</span></span>'
         + '</div>'
         + '<div class="scai-tele">'
@@ -513,8 +525,37 @@
         + '<button type="button" class="scai-btn hero-ghost" data-scai="toggle-agent">⚙️ เชื่อมต่อ Python</button>'
         + '<button type="button" class="scai-btn hero-ghost" data-scai="export-excel" ' + (!visible.length ? 'disabled' : '') + '>📊 Excel</button>'
         + '<button type="button" class="scai-btn hero-ghost" data-scai="refresh" ' + (loading ? 'disabled' : '') + '>↻ รีเฟรช</button>'
-        + '</div></div>'
-        + '<div class="scai-kpis">'
+        + '</div></div>';
+
+      /* Live Agent Telemetry Strip (always visible when not in demo mode) */
+      if (!demoMode) {
+        var agDotColor = !ag ? '#64748b' : agState === 'error' ? '#f87171' : agState === 'done' ? '#34d399' : agOnline ? '#22d3ee' : '#f59e0b';
+        var agTotal = ag && ag.totalCams ? ag.totalCams : 18;
+        var agDone = ag ? Math.min(agTotal, Number(ag.doneCams) || 0) : 0;
+        var agPct = agTotal > 0 ? Math.round((agDone / agTotal) * 100) : 0;
+        var agModeLabel = !ag ? 'รอเชื่อมต่อจากเครื่อง CCTV (กดเปิด START_SOC_AI)'
+          : (ag.mode === 'live' ? 'โหมดดูสด 18 กล้อง' : 'โหมดย้อนหลัง ' + (ag.date ? formatThaiDate(ag.date) + ' ' : '') + (ag.startTime && ag.endTime ? (ag.startTime + '–' + ag.endTime) : ''));
+        var agTimeAgo = !ag ? '' : (agAgeSec < 60 ? ('อัปเดต ' + agAgeSec + ' วิที่แล้ว') : agAgeSec < 3600 ? ('อัปเดต ' + Math.round(agAgeSec / 60) + ' นาทีที่แล้ว') : ('อัปเดต ' + formatTime(ag.updatedAt)));
+        html += '<div style="margin-top:12px;padding:10px 13px;border-radius:11px;background:rgba(2,12,24,0.58);border:1px solid rgba(56,189,248,0.22);display:flex;flex-direction:column;gap:6px;position:relative;z-index:1;">'
+          + '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">'
+          + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+          + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:' + agDotColor + ';"><span style="width:8px;height:8px;border-radius:999px;background:' + agDotColor + ';box-shadow:0 0 8px ' + agDotColor + ';"></span>'
+          + escapeHtml(!ag ? 'เครื่องกล้องยังไม่ส่งสถานะ' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agOnline ? 'เครื่องกล้องกำลังทำงาน' : 'เครื่องกล้องหยุดส่งสัญญาณ') + '</span>'
+          + '<span style="color:#cbd5e1;">· ' + escapeHtml(agModeLabel) + '</span>'
+          + (ag && ag.currentCam ? '<span style="font-family:\'IBM Plex Mono\',monospace;color:#67e8f9;font-size:11.5px;">[' + escapeHtml(ag.currentCam) + ']</span>' : '')
+          + '</div>'
+          + '<div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:#94a3b8;font-family:\'IBM Plex Mono\',monospace;">'
+          + (ag && ag.device ? '<span>' + escapeHtml(ag.device) + '</span>' : '')
+          + (ag && ag.host ? '<span>PC:' + escapeHtml(ag.host) + '</span>' : '')
+          + (ag ? '<span>' + agDone + '/' + agTotal + ' กล้อง</span>' : '')
+          + (agTimeAgo ? '<span>' + escapeHtml(agTimeAgo) + '</span>' : '')
+          + '</div></div>'
+          + (ag ? '<div style="height:4px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + agPct + '%;background:linear-gradient(90deg,#06b6d4,#10b981);transition:width .35s;"></div></div>' : '')
+          + (ag && ag.message ? '<div style="font-size:11.5px;color:' + (agState === 'error' ? '#fca5a5' : '#bae6fd') + ';font-family:\'IBM Plex Mono\',monospace;word-break:break-word;">' + escapeHtml(ag.message) + '</div>' : '')
+          + '</div>';
+      }
+
+      html += '<div class="scai-kpis">'
         + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรวจจับทั้งหมด</span><span class="scai-kpi-val" style="color:#38bdf8;">' + stats.total + '</span><span class="scai-kpi-sub">ยืนยันแล้ว ' + stats.verified + ' · แจ้งตรวจ ' + stats.alert + '</span></div>'
         + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรงทะเบียนเจ้าหน้าที่</span><span class="scai-kpi-val" style="color:#34d399;">' + stats.staff + '</span><span class="scai-kpi-sub">จับคู่อัตโนมัติจากลิสต์ทะเบียน</span></div>'
         + '<div class="scai-kpi"><span class="scai-kpi-lbl">รถภายนอก / รอตรวจสอบ</span><span class="scai-kpi-val" style="color:#fbbf24;">' + stats.unknown + '</span><span class="scai-kpi-sub">ยังไม่พบชื่อในทะเบียนเจ้าหน้าที่</span></div>'
@@ -858,11 +899,17 @@
 
     render();
     loadEvents(false);
+    var pollTimer = setInterval(function () {
+      if (destroyed || demoMode || editingId || lightboxEv) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadEvents(true);
+    }, 12000);
 
     return {
       refresh: function () { loadEvents(false); },
       destroy: function () {
         destroyed = true;
+        clearInterval(pollTimer);
         container.innerHTML = '';
       }
     };

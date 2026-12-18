@@ -13,6 +13,7 @@ const blob = require('@vercel/blob');
 const SUPABASE_URL = 'https://mxlrxivnwtxtiloifksr.supabase.co';
 const PUBLISHABLE = 'sb_publishable_9_W9xONvn3Gw89F4V_QPZw_mOmoGIF2';
 const PREFIX = 'cctv-ai/events/';
+const AGENT_STATUS_PATH = 'cctv-ai/agent-status.json';
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_IMG_CHARS = 450 * 1024; /* ~330 KB JPEG base64 cap per frame */
 
@@ -151,9 +152,40 @@ async function handleAction(body, headers, env, deps) {
 
     live.sort((a, b) => new Date(b.uploadedAt || 0).getTime() - new Date(a.uploadedAt || 0).getTime());
     const slice = live.slice(0, 120);
-    const events = (await Promise.all(slice.map((b) => readBlobJson(b.pathname, token, deps)))).filter(Boolean);
+    const [eventsRaw, agentStatus] = await Promise.all([
+      Promise.all(slice.map((b) => readBlobJson(b.pathname, token, deps))),
+      readBlobJson(AGENT_STATUS_PATH, token, deps)
+    ]);
+    const events = eventsRaw.filter(Boolean);
     events.sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0));
-    return { status: 200, body: { ok: true, events, count: events.length } };
+    return { status: 200, body: { ok: true, events, count: events.length, agentStatus: agentStatus || null } };
+  }
+
+  if (action === 'heartbeat') {
+    const s = body && body.status && typeof body.status === 'object' ? body.status : (body || {});
+    const agentStatus = {
+      state: cleanStr(s.state || 'running', 24),
+      mode: cleanStr(s.mode, 24),
+      date: sanitizeDate(s.date) || '',
+      startTime: cleanStr(s.startTime, 12),
+      endTime: cleanStr(s.endTime, 12),
+      currentCam: cleanStr(s.currentCam, 48),
+      doneCams: Math.max(0, Math.min(99, Math.round(Number(s.doneCams) || 0))),
+      totalCams: Math.max(0, Math.min(99, Math.round(Number(s.totalCams) || 18))),
+      eventsFound: Math.max(0, Math.round(Number(s.eventsFound) || 0)),
+      device: cleanStr(s.device, 32),
+      host: cleanStr(s.host, 48),
+      message: cleanStr(s.message, 220),
+      updatedAt: Date.now()
+    };
+    await putFn(AGENT_STATUS_PATH, JSON.stringify(agentStatus), {
+      access: 'private',
+      allowOverwrite: true,
+      addRandomSuffix: false,
+      contentType: 'application/json',
+      token
+    });
+    return { status: 200, body: { ok: true, agentStatus } };
   }
 
   if (action === 'ingest') {
