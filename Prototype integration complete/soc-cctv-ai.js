@@ -550,8 +550,8 @@
       /* 1. White Main-Site Command Header + Full Live Agent Status + 4 KPIs */
       html += '<section class="scai-hero">'
         + '<div class="scai-hero-top">'
-        + '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px;">'
-        + '<div style="min-width:0;flex:1;">'
+        + '<div style="display:flex;flex-direction:column;gap:10px;">'
+        + '<div style="min-width:0;">'
         + '<div class="scai-title-row">'
         + '<span style="font-size:19px;">📹</span>'
         + '<b style="font-size:16.5px;letter-spacing:-0.2px;color:var(--text);">ระบบตรวจจับ CCTV อัจฉริยะ · ทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
