@@ -51,6 +51,29 @@ function cleanCameras(raw) {
   return out;
 }
 
+function cleanJourneys(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    out.push({
+      vehicleKey: cleanStr(item.vehicleKey, 48),
+      plate: cleanStr(item.plate, 32),
+      vehicleType: cleanStr(item.vehicleType, 24),
+      vehicleColor: cleanStr(item.vehicleColor, 24),
+      lastCam: cleanStr(item.lastCam, 32),
+      zone: cleanStr(item.zone, 40),
+      route: cleanCameras(item.route),
+      matchScore: Math.max(0, Math.min(100, Math.round(Number(item.matchScore) || 0))),
+      visitCount: Math.max(0, Math.min(99999, Math.round(Number(item.visitCount) || 0))),
+      state: cleanStr(item.state || 'tracking', 24),
+      updatedAt: Number(item.updatedAt) || 0
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 function normalizeCommand(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
   const op = ['start', 'stop', 'snapshot'].includes(c.op) ? c.op : 'start';
@@ -92,6 +115,13 @@ function normalizeEvent(raw) {
     zone: cleanStr(e.zone, 40),
     vehicleType: cleanStr(e.vehicleType || 'รถยนต์', 24),
     vehicleColor: cleanStr(e.vehicleColor, 24),
+    routePath: cleanCameras(e.routePath),
+    matchScore: Math.max(0, Math.min(100, Math.round(Number(e.matchScore) || 0))),
+    matchReason: cleanStr(e.matchReason, 120),
+    exitProof: cleanStr(e.exitProof, 40),
+    visitCount: Math.max(0, Math.min(99999, Math.round(Number(e.visitCount) || 0))),
+    driverMatch: cleanStr(e.driverMatch, 80),
+    driverOutfit: cleanStr(e.driverOutfit, 80),
     staffName: cleanStr(e.staffName, 80),
     staffDept: cleanStr(e.staffDept, 60),
     isStaff: !!e.isStaff || !!cleanStr(e.staffName, 80),
@@ -255,6 +285,9 @@ async function handleAction(body, headers, env, deps) {
       progressPct,
       etaSec,
       frameSeq,
+      memoryCount: Math.max(0, Math.round(Number(s.memoryCount) || 0)),
+      reidBackend: cleanStr(s.reidBackend, 32),
+      activeJourneys: cleanJourneys(s.activeJourneys),
       updatedAt: Date.now()
     };
     const writes = [

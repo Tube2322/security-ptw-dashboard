@@ -25,6 +25,7 @@ HOST_NAME = socket.gethostname()[:40]
 REQUIRED_PKGS = [
     ("cv2", "opencv-python"),
     ("ultralytics", "ultralytics"),
+    ("torchvision", "torchvision"),
     ("easyocr", "easyocr"),
     ("requests", "requests"),
 ]
@@ -392,7 +393,7 @@ class SocAiApp:
     def _find_missing_pkgs(self, py_exe):
         probe = (
             "import importlib.util, json; "
-            "pkgs=[('cv2','opencv-python'),('ultralytics','ultralytics'),('easyocr','easyocr'),('requests','requests')]; "
+            "pkgs=[('cv2','opencv-python'),('ultralytics','ultralytics'),('torchvision','torchvision'),('easyocr','easyocr'),('requests','requests')]; "
             "print(json.dumps([p for m,p in pkgs if importlib.util.find_spec(m) is None]))"
         )
         try:

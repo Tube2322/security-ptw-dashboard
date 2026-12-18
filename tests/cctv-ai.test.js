@@ -50,6 +50,8 @@ test('SOCCctvAi normalizes Thai plates, matches staff whitelist, computes stats,
   assert.ok(ui.estimateJobTiming('playback', 18, 120, 'plate_person').includes('จับทะเบียน + ตามไปจุดจอด + แคปคนลงจากรถ'));
   assert.ok(ui.estimateJobTiming('playback', 18, 120, 'person_only').includes('ตรวจจับบุคคล'));
   assert.ok(ui.estimateJobTiming('test', 1, 0).includes('3–5 วินาที'));
+  assert.strictEqual(ui.formatRoutePath({ routePath: ['FD-OD-2-1', 'FD-OD-2-4', 'FD-OD-2-7'] }), 'D10 · FD-OD-2-1 → D13 · FD-OD-2-4 → D16 · FD-OD-2-7');
+  assert.strictEqual(ui.formatRoutePath({ entryCam: 'FD-OD-1-1', parkCam: 'FD-OD-1-6' }), 'D1 · FD-OD-1-1 → D6 · FD-OD-1-6');
 });
 
 test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection events', async () => {
@@ -79,10 +81,10 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const unauth = await api.handleAction({ action: 'list' }, {}, env, deps);
   assert.strictEqual(unauth.status, 401);
 
-  /* Local Python agent sends heartbeat (with live preview, ETA & progress) & ingests with x-cctv-key */
+  /* Local Python agent sends heartbeat (with live preview, ETA, progress & cooperative activeJourneys) & ingests with x-cctv-key */
   const hb = await api.handleAction({
     action: 'heartbeat',
-    status: { state: 'running', mode: 'playback', mission: 'plate_person', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16', previewImg: 'data:image/jpeg;base64,live123', previewCam: 'FD-OD-2-7 (D16)', cars: 2, persons: 1, lastCmdId: 'cmd_1', startedAt: 1700000000000, durationMin: 120, clipTime: '06:32:10', progressPct: 28, etaSec: 420, frameSeq: 12 }
+    status: { state: 'running', mode: 'playback', mission: 'plate_person', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16', previewImg: 'data:image/jpeg;base64,live123', previewCam: 'FD-OD-2-7 (D16)', cars: 2, persons: 1, lastCmdId: 'cmd_1', startedAt: 1700000000000, durationMin: 120, clipTime: '06:32:10', progressPct: 28, etaSec: 420, frameSeq: 12, memoryCount: 14, reidBackend: 'mobilenetv3', activeJourneys: [{ vehicleKey: 'P_8794', plate: 'ฉจ 8794', vehicleType: 'SUV', vehicleColor: 'ขาว', lastCam: 'FD-OD-2-4', zone: 'ลานจอด โซน 2', route: ['FD-OD-2-1', 'FD-OD-2-4', 'BAD-CAM'], matchScore: 91, visitCount: 3, state: 'tracking', updatedAt: 1700000001000 }] }
   }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(hb.status, 200);
   assert.strictEqual(hb.body.agentStatus.mission, 'plate_person');
@@ -91,6 +93,10 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   assert.strictEqual(hb.body.agentStatus.progressPct, 28);
   assert.strictEqual(hb.body.agentStatus.etaSec, 420);
   assert.strictEqual(hb.body.agentStatus.clipTime, '06:32:10');
+  assert.strictEqual(hb.body.agentStatus.memoryCount, 14);
+  assert.strictEqual(hb.body.agentStatus.reidBackend, 'mobilenetv3');
+  assert.strictEqual(hb.body.agentStatus.activeJourneys.length, 1);
+  assert.deepStrictEqual(hb.body.agentStatus.activeJourneys[0].route, ['FD-OD-2-1', 'FD-OD-2-4']);
   assert.strictEqual(hb.body.liveFrame.cars, 2);
   assert.strictEqual(hb.body.liveFrame.frameSeq, 12);
 
@@ -125,10 +131,16 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
 
   const ing = await api.handleAction({
     action: 'ingest',
-    event: { id: 'det1', date: '2026-12-18', plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 95, entryCam: 'FD-OD-2-7', parkCam: 'FD-OD-2-4', carImg: 'data:image/jpeg;base64,abc', personImg: 'data:image/jpeg;base64,def' }
+    event: { id: 'det1', date: '2026-12-18', plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 95, entryCam: 'FD-OD-2-1', parkCam: 'FD-OD-2-4', routePath: ['FD-OD-2-1', 'FD-OD-2-4', 'INVALID'], matchScore: 92, matchReason: 'Re-ID ภาพรถ 90%', exitProof: 'spawn_at_door_parked', visitCount: 4, driverMatch: 'ตรงผู้ขับเดิม 88%', driverOutfit: 'เสื้อสีขาว · กางเกงสีดำ', carImg: 'data:image/jpeg;base64,abc', personImg: 'data:image/jpeg;base64,def' }
   }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(ing.status, 200);
   assert.strictEqual(ing.body.event.plate, 'ฉจ 8794');
+  assert.deepStrictEqual(ing.body.event.routePath, ['FD-OD-2-1', 'FD-OD-2-4']);
+  assert.strictEqual(ing.body.event.matchScore, 92);
+  assert.strictEqual(ing.body.event.exitProof, 'spawn_at_door_parked');
+  assert.strictEqual(ing.body.event.visitCount, 4);
+  assert.strictEqual(ing.body.event.driverMatch, 'ตรงผู้ขับเดิม 88%');
+  assert.strictEqual(ing.body.event.driverOutfit, 'เสื้อสีขาว · กางเกงสีดำ');
 
   /* Admin Console lists & verifies with Supabase JWT */
   const listed = await api.handleAction({ action: 'list', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
