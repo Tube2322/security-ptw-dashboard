@@ -1,0 +1,11 @@
+{
+  "nvr_ip": "192.168.25.205",
+  "rtsp_port": 554,
+  "nvr_user": "admin",
+  "nvr_pass": "ใส่รหัสผ่าน_NVR_ที่นี่",
+  "playback_tz_shift_hours": 0,
+  "sample_interval_sec": 0.7,
+  "yolo_model": "yolo11n.pt",
+  "api_url": "https://security-ptw-dashboard.vercel.app/api/cctv-ai",
+  "cctv_ai_key": "ใส่คีย์เดียวกับ_CCTV_AI_KEY_บน_Vercel_(เว้นว่างได้ถ้าจะเก็บเฉพาะในเครื่อง)"
+}

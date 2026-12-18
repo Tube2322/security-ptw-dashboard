@@ -12,24 +12,24 @@
   var STAFF_STORAGE_KEY = 'soc_cctv_ai_staff_v1';
 
   var CAMERAS = [
-    { id: 'FD-OD-1-1', role: 'plate',  zone: 'ทางเข้า โซน 1', label: 'เก็บป้ายทะเบียน' },
-    { id: 'FD-OD-2-1', role: 'plate',  zone: 'ทางเข้า โซน 2', label: 'เก็บป้ายทะเบียน' },
-    { id: 'FD-OD-2-2', role: 'plate',  zone: 'ทางเข้า โซน 2', label: 'เก็บป้ายทะเบียน' },
-    { id: 'FD-OD-2-7', role: 'hybrid', zone: 'ลานจอด โซน 2',  label: 'ผสม ป้าย + จอด' },
-    { id: 'FD-OD-5-2', role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
-    { id: 'FD-OD-5-5', role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
-    { id: 'FD-OD-5-6', role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
-    { id: 'FD-OD-1-3', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-1-4', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-1-5', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-1-6', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-1-7', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-1-8', role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-2-3', role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-2-4', role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-2-5', role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-2-6', role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
-    { id: 'FD-OD-2-8', role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' }
+    { id: 'FD-OD-1-1', ch: 1,  role: 'plate',  zone: 'ทางเข้า โซน 1', label: 'เก็บป้ายทะเบียน' },
+    { id: 'FD-OD-2-1', ch: 10, role: 'plate',  zone: 'ทางเข้า โซน 2', label: 'เก็บป้ายทะเบียน' },
+    { id: 'FD-OD-2-2', ch: 11, role: 'plate',  zone: 'ทางเข้า โซน 2', label: 'เก็บป้ายทะเบียน' },
+    { id: 'FD-OD-2-7', ch: 16, role: 'hybrid', zone: 'ลานจอด โซน 2',  label: 'ผสม ป้าย + จอด' },
+    { id: 'FD-OD-5-2', ch: 27, role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
+    { id: 'FD-OD-5-5', ch: 30, role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
+    { id: 'FD-OD-5-6', ch: 31, role: 'hybrid', zone: 'ลานจอด โซน 5',  label: 'ผสม ป้าย + จอด' },
+    { id: 'FD-OD-1-3', ch: 3,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-1-4', ch: 4,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-1-5', ch: 5,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-1-6', ch: 6,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-1-7', ch: 7,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-1-8', ch: 8,  role: 'park',   zone: 'ลานจอด โซน 1',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-2-3', ch: 12, role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-2-4', ch: 13, role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-2-5', ch: 14, role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-2-6', ch: 15, role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' },
+    { id: 'FD-OD-2-8', ch: 17, role: 'park',   zone: 'ลานจอด โซน 2',  label: 'ดูจุดจอด + คนลงรถ' }
   ];
 
   function escapeHtml(s) {
@@ -572,8 +572,8 @@
         grp.list.forEach(function (c) {
           var cnt = stats.byCam[c.id] || 0;
           var isAct = activeCam === c.id;
-          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '">'
-            + '<span>' + escapeHtml(c.id) + '</span>'
+          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '" title="ช่อง D' + c.ch + ' · ' + escapeHtml(c.label) + '">'
+            + '<span style="opacity:0.65;">D' + c.ch + '</span><span>' + escapeHtml(c.id) + '</span>'
             + (cnt ? ('<span class="scai-cam-cnt">' + cnt + '</span>') : '')
             + '</button>';
         });
