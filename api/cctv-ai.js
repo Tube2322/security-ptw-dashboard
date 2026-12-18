@@ -56,6 +56,7 @@ function normalizeCommand(raw) {
   const op = ['start', 'stop', 'snapshot'].includes(c.op) ? c.op : 'start';
   const mode = ['live', 'playback', 'test'].includes(c.mode) ? c.mode : 'live';
   const workers = Math.max(1, Math.min(6, Math.round(Number(c.workers) || 2)));
+  const durationMin = Math.max(0, Math.min(720, Math.round(Number(c.durationMin) || 0)));
   return {
     id: sanitizeId(c.id || ('cmd_' + Date.now().toString(36))),
     op,
@@ -65,6 +66,7 @@ function normalizeCommand(raw) {
     endTime: cleanStr(c.endTime, 12),
     cameras: cleanCameras(c.cameras),
     workers,
+    durationMin,
     createdAt: Date.now()
   };
 }
@@ -223,6 +225,10 @@ async function handleAction(body, headers, env, deps) {
 
   if (action === 'heartbeat') {
     const s = body && body.status && typeof body.status === 'object' ? body.status : (body || {});
+    const etaSec = (s.etaSec === undefined || s.etaSec === null || s.etaSec === '') ? -1 : Math.max(-1, Math.round(Number(s.etaSec)));
+    const progressPct = Math.max(0, Math.min(100, Math.round(Number(s.progressPct) || 0)));
+    const clipTime = cleanStr(s.clipTime, 16);
+    const frameSeq = Math.max(0, Math.round(Number(s.frameSeq) || 0));
     const agentStatus = {
       state: cleanStr(s.state || 'running', 24),
       mode: cleanStr(s.mode, 24),
@@ -238,6 +244,12 @@ async function handleAction(body, headers, env, deps) {
       message: cleanStr(s.message, 220),
       lastCmdId: cleanStr(s.lastCmdId, 48),
       cameras: cleanCameras(s.cameras),
+      startedAt: Number(s.startedAt) || 0,
+      durationMin: Math.max(0, Math.min(1440, Math.round(Number(s.durationMin) || 0))),
+      clipTime,
+      progressPct,
+      etaSec,
+      frameSeq,
       updatedAt: Date.now()
     };
     const writes = [
@@ -259,6 +271,10 @@ async function handleAction(body, headers, env, deps) {
         capturedAt: Number(s.previewAt) || Date.now(),
         cars: Math.max(0, Math.round(Number(s.cars) || 0)),
         persons: Math.max(0, Math.round(Number(s.persons) || 0)),
+        clipTime,
+        progressPct,
+        etaSec,
+        frameSeq,
         message: cleanStr(s.message, 180),
         updatedAt: Date.now()
       };

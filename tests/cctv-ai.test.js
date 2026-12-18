@@ -40,6 +40,11 @@ test('SOCCctvAi normalizes Thai plates, matches staff whitelist, computes stats,
   assert.strictEqual(ui.resolveRemoteCameras('hybrid').length, 4);
   assert.strictEqual(ui.resolveRemoteCameras('plate').length, 3);
   assert.deepStrictEqual(ui.resolveRemoteCameras('all'), []);
+  assert.strictEqual(ui.calcRangeMinutes('06:00', '08:00'), 120);
+  assert.strictEqual(ui.calcRangeMinutes('23:30', '01:00'), 90);
+  assert.strictEqual(ui.formatDurationThai(45), '45 วิ');
+  assert.strictEqual(ui.formatDurationThai(380), '6 นาที 20 วิ');
+  assert.strictEqual(ui.formatDurationThai(4500), '1 ชม. 15 นาที');
 });
 
 test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection events', async () => {
@@ -69,14 +74,19 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const unauth = await api.handleAction({ action: 'list' }, {}, env, deps);
   assert.strictEqual(unauth.status, 401);
 
-  /* Local Python agent sends heartbeat (with live preview) & ingests with x-cctv-key */
+  /* Local Python agent sends heartbeat (with live preview, ETA & progress) & ingests with x-cctv-key */
   const hb = await api.handleAction({
     action: 'heartbeat',
-    status: { state: 'running', mode: 'playback', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16', previewImg: 'data:image/jpeg;base64,live123', previewCam: 'FD-OD-2-7 (D16)', cars: 2, persons: 1, lastCmdId: 'cmd_1' }
+    status: { state: 'running', mode: 'playback', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16', previewImg: 'data:image/jpeg;base64,live123', previewCam: 'FD-OD-2-7 (D16)', cars: 2, persons: 1, lastCmdId: 'cmd_1', startedAt: 1700000000000, durationMin: 120, clipTime: '06:32:10', progressPct: 28, etaSec: 420, frameSeq: 12 }
   }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(hb.status, 200);
   assert.strictEqual(hb.body.agentStatus.doneCams, 5);
+  assert.strictEqual(hb.body.agentStatus.durationMin, 120);
+  assert.strictEqual(hb.body.agentStatus.progressPct, 28);
+  assert.strictEqual(hb.body.agentStatus.etaSec, 420);
+  assert.strictEqual(hb.body.agentStatus.clipTime, '06:32:10');
   assert.strictEqual(hb.body.liveFrame.cars, 2);
+  assert.strictEqual(hb.body.liveFrame.frameSeq, 12);
 
   /* Subsequent heartbeat without previewImg must preserve liveFrame */
   const hb2 = await api.handleAction({
@@ -90,9 +100,10 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const cmdForbidden = await api.handleAction({ action: 'command', command: { op: 'start', mode: 'live', cameras: ['FD-OD-2-7'] } }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(cmdForbidden.status, 403);
 
-  const cmdOk = await api.handleAction({ action: 'command', command: { op: 'start', mode: 'live', cameras: ['FD-OD-2-7', 'INVALID-CAM'], workers: 2 } }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  const cmdOk = await api.handleAction({ action: 'command', command: { op: 'start', mode: 'live', cameras: ['FD-OD-2-7', 'INVALID-CAM'], workers: 2, durationMin: 15 } }, { authorization: 'Bearer valid-jwt' }, env, deps);
   assert.strictEqual(cmdOk.status, 200);
   assert.deepStrictEqual(cmdOk.body.command.cameras, ['FD-OD-2-7']);
+  assert.strictEqual(cmdOk.body.command.durationMin, 15);
 
   const polled = await api.handleAction({ action: 'poll_command' }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(polled.status, 200);
