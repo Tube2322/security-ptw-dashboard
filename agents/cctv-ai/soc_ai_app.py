@@ -3,7 +3,7 @@ Double-click START_SOC_AI.bat to open this app:
   1. Auto-fixes config.json.json -> config.json (Windows hidden extension trap)
   2. Auto-installs missing AI libraries (opencv-python, ultralytics, easyocr, requests)
   3. Runs 18-camera NVR6 Playback (06:00-08:00) or Live monitoring
-  4. Sends live heartbeat status to /api/cctv-ai so progress & errors show on ฟีเจอร์CCTV
+  4. Sends live heartbeat status to /api/cctv-ai so progress & errors show on SOC Vision AI
 """
 import importlib.util
 import json
@@ -171,7 +171,7 @@ def set_autostart(enabled):
 class SocAiApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("SOC CCTV AI · 18 กล้อง NVR6 (กด 1 ปุ่มรันอัตโนมัติ)")
+        self.root.title("SOC Vision AI · 18 กล้อง NVR6 (กด 1 ปุ่มรันอัตโนมัติ)")
         self.root.geometry("760x540")
         self.root.configure(bg="#07111c")
         self.proc = None
@@ -187,11 +187,11 @@ class SocAiApp:
         hdr.pack(fill="x")
         hdr_top = tk.Frame(hdr, bg="#0b1a2b")
         hdr_top.pack(fill="x")
-        tk.Label(hdr_top, text="SOC AI Vision · ตัวรันกล้อง NVR6 (18 กล้อง · รีโมตจากเว็บได้)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 13, "bold")).pack(side="left", anchor="w")
+        tk.Label(hdr_top, text="SOC Vision AI · ตัวรันกล้อง NVR6 (18 กล้อง · รีโมตจากเว็บได้)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 13, "bold")).pack(side="left", anchor="w")
         self.btn_auto = tk.Button(hdr_top, text="", command=self.toggle_autostart, bg="#1e293b", fg="#e2e8f0", activebackground="#334155", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold"), cursor="hand2")
         self.btn_auto.pack(side="right")
         self._refresh_autostart_btn()
-        self.status_lbl = tk.Label(hdr, text="สถานะ: พร้อมรับคำสั่งจากเว็บ ฟีเจอร์CCTV (ออนไลน์อัตโนมัติ)", bg="#0b1a2b", fg="#38bdf8", font=("Segoe UI", 10))
+        self.status_lbl = tk.Label(hdr, text="สถานะ: พร้อมรับคำสั่งจากเว็บ SOC Vision AI (ออนไลน์อัตโนมัติ)", bg="#0b1a2b", fg="#38bdf8", font=("Segoe UI", 10))
         self.status_lbl.pack(anchor="w", pady=(4, 0))
 
         # Date & Time Row
@@ -233,8 +233,8 @@ class SocAiApp:
             self.set_status(err, "#f87171")
         else:
             api_ok = bool(cfg.get("api_url") and cfg.get("cctv_ai_key"))
-            self.log(f"[READY] โหลด config.json สำเร็จ · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บฟีเจอร์CCTV: {'ออนไลน์พร้อมรับคำสั่งจากเว็บ' if api_ok else 'ยังไม่ใส่คีย์'}")
-            self.log("[INFO] เปิดหน้าต่างนี้ทิ้งไว้ได้เลย — สั่งดูภาพสด สแกนย้อนหลัง หรือเลือกกล้องจากหน้าเว็บ ฟีเจอร์CCTV ได้ทันที")
+            self.log(f"[READY] โหลด config.json สำเร็จ · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บ SOC Vision AI: {'ออนไลน์พร้อมรับคำสั่งจากเว็บ' if api_ok else 'ยังไม่ใส่คีย์'}")
+            self.log("[INFO] เปิดหน้าต่างนี้ทิ้งไว้ได้เลย — สั่งดูภาพสด สแกนย้อนหลัง หรือเลือกกล้องจากหน้าเว็บ SOC Vision AI ได้ทันที")
             if api_ok:
                 threading.Thread(target=self._remote_control_loop, daemon=True).start()
 
@@ -270,7 +270,7 @@ class SocAiApp:
                 last_standby_hb = now
                 send_heartbeat(
                     cfg, "standby", "", self.date_var.get().strip(), self.start_var.get().strip(), self.end_var.get().strip(),
-                    "เครื่องกล้องออนไลน์ พร้อมรับคำสั่งจากเว็บ ฟีเจอร์CCTV", last_cmd_id=self.last_cmd_id,
+                    "เครื่องกล้องออนไลน์ พร้อมรับคำสั่งจากเว็บ SOC Vision AI", last_cmd_id=self.last_cmd_id,
                 )
             cmd = poll_remote_command(cfg)
             if isinstance(cmd, dict) and cmd.get("id"):
@@ -466,7 +466,7 @@ class SocAiApp:
                 self.set_status("หยุดการทำงานแล้ว — พร้อมรับคำสั่งใหม่จากเว็บ", "#fbbf24")
                 send_heartbeat(cfg, "standby", mode, date_str, start_t, end_t, "หยุดการทำงานแล้ว พร้อมรับคำสั่งใหม่", last_cmd_id=cmd_id or self.last_cmd_id, total_cams=total_cams)
             elif rc == 0:
-                self.set_status("เสร็จสมบูรณ์ — ดูผลทั้งหมดที่หน้า ฟีเจอร์CCTV บนเว็บได้เลย", "#34d399")
+                self.set_status("เสร็จสมบูรณ์ — ดูผลทั้งหมดที่หน้า SOC Vision AI บนเว็บได้เลย", "#34d399")
             else:
                 err_msg = f"หยุดเพราะ error (code {rc}): {last_line}"
                 self.set_status(err_msg, "#f87171")

@@ -279,7 +279,7 @@
 
   function buildAgentSnippet(apiUrl) {
     return [
-      '# สคริปต์ส่งผลจากคอมกล้อง NVR6 (' + NVR_IP + ') ขึ้นหน้า "ฟีเจอร์CCTV" (0 โทเค้น)',
+      '# สคริปต์ส่งผลจากคอมกล้อง NVR6 (' + NVR_IP + ') ขึ้นหน้า "SOC Vision AI" (0 โทเค้น)',
       'import base64, requests',
       '',
       'API_URL = "' + (apiUrl || 'https://security-ptw-dashboard.vercel.app/api/cctv-ai') + '"',
@@ -653,7 +653,7 @@
     async function exportExcel(list) {
       if (!window.ExcelJS) { onFlash('ยังโหลด ExcelJS ไม่เสร็จ'); return; }
       var wb = new window.ExcelJS.Workbook();
-      wb.creator = 'SOC CCTV AI Vision'; wb.created = new Date();
+      wb.creator = 'SOC Vision AI'; wb.created = new Date();
       var ws = wb.addWorksheet('CCTV_AI_Report');
       ws.columns = [
         { header: 'วันที่', width: 13 },
@@ -740,7 +740,7 @@
         + '<div style="min-width:0;">'
         + '<div class="scai-title-row">'
         + '<span style="font-size:19px;">📹</span>'
-        + '<b style="font-size:16.5px;letter-spacing:-0.2px;color:var(--text);">ระบบตรวจจับ CCTV อัจฉริยะ · ทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
+        + '<b style="font-size:16.5px;letter-spacing:-0.2px;color:var(--text);">SOC Vision AI · ระบบตรวจจับทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
         + '<span class="scai-badge-live ' + agBadgeCls + '"><span class="scai-dot"></span><span>' + escapeHtml(agBadgeText) + '</span></span>'
         + '</div>'
         + '<div class="scai-tele" style="margin-top:5px;">'
