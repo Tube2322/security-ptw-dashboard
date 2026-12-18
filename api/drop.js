@@ -4,9 +4,11 @@
 
    POST /api/drop
      { action: 'list',         room }
-     { action: 'upload-token', room, filename, size, contentType, uploader, note }
+     { action: 'upload-token', room, filename, size, contentType, uploader, note, group }
      { action: 'download-url', room, pathname }
+     { action: 'set-group',    room, pathnames, group }
      { action: 'finish',       room, pathname }
+     { action: 'finish-many',  room, pathnames }
      { action: 'finish-all',   room }
 
    Access control:
@@ -24,6 +26,7 @@ const MAX_FILE_BYTES = 1024 * 1024 * 1024; /* 1 GB hard cap per file */
 const EXPIRE_MS = 24 * 60 * 60 * 1000;     /* 24-hour safety auto-cleanup */
 const BLOB_API_URL = 'https://vercel.com/api/blob';
 const BLOB_API_VERSION = '13';
+const GROUPS_FILE = '_groups.json';
 
 function sanitizeRoom(raw) {
   return String(raw == null ? '' : raw)
@@ -50,33 +53,40 @@ function safeFilename(raw) {
   return cleaned || 'file';
 }
 
-function encodeMeta(uploader, note) {
+function cleanGroupName(raw) {
+  return String(raw == null ? '' : raw).trim().slice(0, 80);
+}
+
+function encodeMeta(uploader, note, group) {
   const obj = {};
   const by = String(uploader || '').trim().slice(0, 40);
   const nt = String(note || '').trim().slice(0, 100);
+  const gr = cleanGroupName(group);
   if (by) obj.by = by;
   if (nt) obj.n = nt;
+  if (gr) obj.g = gr;
   const raw = JSON.stringify(obj);
   return Buffer.from(raw, 'utf8').toString('base64url');
 }
 
 function decodeMeta(b64) {
-  if (!b64) return { uploader: '', note: '' };
+  if (!b64) return { uploader: '', note: '', group: '' };
   try {
     const obj = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
     return {
       uploader: typeof obj.by === 'string' ? obj.by : '',
-      note: typeof obj.n === 'string' ? obj.n : ''
+      note: typeof obj.n === 'string' ? obj.n : '',
+      group: typeof obj.g === 'string' ? obj.g : ''
     };
   } catch (_) {
-    return { uploader: '', note: '' };
+    return { uploader: '', note: '', group: '' };
   }
 }
 
-function buildPathname(prefix, filename, uploader, note, nowMs, randId) {
+function buildPathname(prefix, filename, uploader, note, nowMs, randId, group) {
   const ts = nowMs || Date.now();
   const id = randId || Math.random().toString(36).slice(2, 8);
-  const meta = encodeMeta(uploader, note);
+  const meta = encodeMeta(uploader, note, group);
   return prefix + ts + '_' + id + '__' + meta + '/' + safeFilename(filename);
 }
 
@@ -98,7 +108,8 @@ function parsePathname(pathname) {
     createdAt: Number.isFinite(ts) && ts > 0 ? ts : 0,
     name: name || 'file',
     uploader: meta.uploader,
-    note: meta.note
+    note: meta.note,
+    group: meta.group
   };
 }
 
@@ -148,6 +159,41 @@ async function listAllUnder(prefix, token, deps) {
   return out;
 }
 
+async function readGroupsManifest(manifestPath, token, deps) {
+  const getFn = (deps && deps.get) || blob.get;
+  if (!getFn) return {};
+  try {
+    const res = await getFn(manifestPath, { access: 'private', useCache: false, token });
+    if (!res || (res.statusCode && res.statusCode !== 200)) return {};
+    let text = '';
+    if (typeof res.text === 'string') {
+      text = res.text;
+    } else if (res.stream) {
+      text = await new Response(res.stream).text();
+    }
+    const obj = JSON.parse(text || '{}');
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+async function writeGroupsManifest(manifestPath, map, existingUrl, token, deps) {
+  const putFn = (deps && deps.put) || blob.put;
+  const delFn = (deps && deps.del) || blob.del;
+  if (!Object.keys(map).length) {
+    if (existingUrl) await delFn([existingUrl], { token }).catch(() => {});
+    return;
+  }
+  await putFn(manifestPath, JSON.stringify(map), {
+    access: 'private',
+    allowOverwrite: true,
+    addRandomSuffix: false,
+    contentType: 'application/json',
+    token
+  });
+}
+
 async function handleAction(body, headers, env, deps) {
   const e = env || process.env;
   const token = e.BLOB_READ_WRITE_TOKEN;
@@ -176,13 +222,20 @@ async function handleAction(body, headers, env, deps) {
   const presignFn = (deps && deps.presignUrl) || blob.presignUrl;
   const getDlUrlFn = (deps && deps.getDownloadUrl) || blob.getDownloadUrl;
 
+  const manifestPath = prefix + GROUPS_FILE;
+
   if (action === 'list') {
     const all = await listAllUnder(prefix, token, deps);
     const now = Date.now();
     const expiredUrls = [];
     const files = [];
+    let manifestBlob = null;
 
     for (const b of all) {
+      if (b.pathname === manifestPath) {
+        manifestBlob = b;
+        continue;
+      }
       const uploadedMs = b.uploadedAt ? new Date(b.uploadedAt).getTime() : 0;
       const parsed = parsePathname(b.pathname);
       const createdMs = (parsed && parsed.createdAt) || uploadedMs || now;
@@ -198,8 +251,22 @@ async function handleAction(body, headers, env, deps) {
         uploadedAt: uploadedMs || createdMs,
         expiresAt: createdMs + EXPIRE_MS,
         uploader: (parsed && parsed.uploader) || '',
-        note: (parsed && parsed.note) || ''
+        note: (parsed && parsed.note) || '',
+        group: (parsed && parsed.group) || ''
       });
+    }
+
+    if (manifestBlob) {
+      if (files.length) {
+        const groupMap = await readGroupsManifest(manifestPath, token, deps);
+        for (const f of files) {
+          if (Object.prototype.hasOwnProperty.call(groupMap, f.pathname)) {
+            f.group = cleanGroupName(groupMap[f.pathname]);
+          }
+        }
+      } else {
+        expiredUrls.push(manifestBlob.url);
+      }
     }
 
     if (expiredUrls.length) {
@@ -223,7 +290,7 @@ async function handleAction(body, headers, env, deps) {
       return { status: 413, body: { error: 'ขนาดไฟล์เกินกำหนด (สูงสุด 1 GB ต่อไฟล์)' } };
     }
 
-    const pathname = buildPathname(prefix, body.filename, body.uploader, body.note);
+    const pathname = buildPathname(prefix, body.filename, body.uploader, body.note, undefined, undefined, body.group);
     const clientToken = await genTokenFn({
       token,
       pathname,
@@ -282,13 +349,67 @@ async function handleAction(body, headers, env, deps) {
     return { status: 200, body: { ok: true, downloadUrl: proxyUrl, directUrl, validUntil } };
   }
 
+  if (action === 'set-group') {
+    const list = Array.isArray(body && body.pathnames) ? body.pathnames.map((p) => String(p || '')) : [];
+    if (!list.length) {
+      return { status: 400, body: { error: 'กรุณาเลือกอย่างน้อย 1 ไฟล์' } };
+    }
+    for (const p of list) {
+      if (!p.startsWith(prefix) || p.includes('..') || p === manifestPath) {
+        return { status: 403, body: { error: 'ไม่มีสิทธิ์จัดกลุ่มไฟล์นอกห้องนี้' } };
+      }
+    }
+    const group = cleanGroupName(body && body.group);
+    const all = await listAllUnder(prefix, token, deps);
+    const manifestBlob = all.find((b) => b.pathname === manifestPath) || null;
+    const livePaths = new Set(all.filter((b) => b.pathname !== manifestPath).map((b) => b.pathname));
+    const current = manifestBlob ? await readGroupsManifest(manifestPath, token, deps) : {};
+    const nextMap = {};
+    for (const k of Object.keys(current)) {
+      if (livePaths.has(k)) nextMap[k] = cleanGroupName(current[k]);
+    }
+    for (const p of list) {
+      if (!livePaths.has(p)) continue;
+      const parsed = parsePathname(p);
+      const baseGroup = (parsed && parsed.group) || '';
+      if (group) {
+        nextMap[p] = group;
+      } else if (baseGroup) {
+        nextMap[p] = '';
+      } else {
+        delete nextMap[p];
+      }
+    }
+    await writeGroupsManifest(manifestPath, nextMap, manifestBlob && manifestBlob.url, token, deps);
+    return { status: 200, body: { ok: true, group, updated: list.length } };
+  }
+
   if (action === 'finish') {
     const pathname = String((body && body.pathname) || '');
-    if (!pathname.startsWith(prefix) || pathname.includes('..')) {
+    if (!pathname.startsWith(prefix) || pathname.includes('..') || pathname === manifestPath) {
       return { status: 403, body: { error: 'ไม่มีสิทธิ์ลบไฟล์นอกห้องนี้' } };
     }
     const found = await listAllUnder(pathname, token, deps);
     const matches = found.filter((b) => b.pathname === pathname).map((b) => b.url);
+    if (matches.length) {
+      await delFn(matches, { token });
+    }
+    return { status: 200, body: { ok: true, deleted: matches.length } };
+  }
+
+  if (action === 'finish-many') {
+    const list = Array.isArray(body && body.pathnames) ? body.pathnames.map((p) => String(p || '')) : [];
+    if (!list.length) {
+      return { status: 400, body: { error: 'กรุณาเลือกอย่างน้อย 1 ไฟล์' } };
+    }
+    for (const p of list) {
+      if (!p.startsWith(prefix) || p.includes('..') || p === manifestPath) {
+        return { status: 403, body: { error: 'ไม่มีสิทธิ์ลบไฟล์นอกห้องนี้' } };
+      }
+    }
+    const targetSet = new Set(list);
+    const all = await listAllUnder(prefix, token, deps);
+    const matches = all.filter((b) => targetSet.has(b.pathname)).map((b) => b.url);
     if (matches.length) {
       await delFn(matches, { token });
     }

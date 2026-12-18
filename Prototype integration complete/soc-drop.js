@@ -149,6 +149,31 @@
     return Object.keys(byId).map(function (id) { return byId[id]; });
   }
 
+  function groupDropFiles(files) {
+    var list = Array.isArray(files) ? files : [];
+    var groupMap = {};
+    var groups = [];
+    var ungrouped = [];
+    list.forEach(function (f) {
+      var title = String((f && f.group) || '').trim();
+      if (!title) {
+        ungrouped.push(f);
+        return;
+      }
+      if (!groupMap[title]) {
+        groupMap[title] = { title: title, files: [], totalBytes: 0, latestAt: 0 };
+        groups.push(groupMap[title]);
+      }
+      var g = groupMap[title];
+      g.files.push(f);
+      g.totalBytes += Number(f.size) || 0;
+      var ts = Number(f.uploadedAt) || 0;
+      if (ts > g.latestAt) g.latestAt = ts;
+    });
+    groups.sort(function (a, b) { return b.latestAt - a.latestAt; });
+    return { groups: groups, ungrouped: ungrouped };
+  }
+
   function randomId(prefix) {
     return (prefix || 'id') + '_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   }
@@ -423,7 +448,7 @@
       }
     }
 
-    async function uploadFiles(fileList, noteText) {
+    async function uploadFiles(fileList, noteText, groupText) {
       var list = Array.prototype.slice.call(fileList || []).filter(Boolean);
       if (!list.length) return;
       if (!channelTopic(room, allowTeam)) {
@@ -435,13 +460,13 @@
         var f = list[i];
         if (f.size <= 0) { errors.push(f.name + ': ไฟล์ว่าง (0 B)'); continue; }
         if (f.size > MAX_FILE_BYTES) { errors.push(f.name + ': ขนาดเกิน 1 GB'); continue; }
-        startSingleUpload(f, noteText);
+        startSingleUpload(f, noteText, groupText);
       }
       if (errors.length) return { error: errors.join(' · ') };
       return { ok: true };
     }
 
-    function startSingleUpload(file, noteText) {
+    function startSingleUpload(file, noteText, groupText) {
       var abortRef = { aborted: false, xhrs: [] };
       var up = {
         id: randomId('up'),
@@ -469,7 +494,8 @@
             size: file.size,
             contentType: file.type || 'application/octet-stream',
             uploader: displayName,
-            note: String(noteText || '').trim().slice(0, 100)
+            note: String(noteText || '').trim().slice(0, 100),
+            group: String(groupText || '').trim().slice(0, 80)
           });
           if (abortRef.aborted || destroyed) return;
           up.startedAt = Date.now();
@@ -588,6 +614,51 @@
     function cancelConfirmFinish() {
       confirmFinishPath = null;
       emit();
+    }
+
+    async function setGroup(pathnames, groupName) {
+      var list = (Array.isArray(pathnames) ? pathnames : []).filter(Boolean);
+      if (!list.length) return { error: 'กรุณาเลือกอย่างน้อย 1 ไฟล์' };
+      var clean = String(groupName || '').trim().slice(0, 80);
+      loadingList = true;
+      emit();
+      try {
+        await callApi({ action: 'set-group', room: room, pathnames: list, group: clean });
+        var set = {};
+        list.forEach(function (p) { set[p] = true; });
+        files = files.map(function (f) {
+          return set[f.pathname] ? Object.assign({}, f, { group: clean }) : f;
+        });
+        broadcastRoom({ type: 'refresh', kind: 'grouped', groupName: clean });
+        return { ok: true, group: clean };
+      } catch (err) {
+        return { error: err && err.message ? err.message : 'จัดกลุ่มไฟล์ไม่สำเร็จ' };
+      } finally {
+        loadingList = false;
+        emit();
+      }
+    }
+
+    async function finishMany(pathnames, groupName) {
+      var list = (Array.isArray(pathnames) ? pathnames : []).filter(Boolean);
+      if (!list.length) return;
+      loadingList = true;
+      emit();
+      try {
+        await callApi({ action: 'finish-many', room: room, pathnames: list });
+        var set = {};
+        list.forEach(function (p) { set[p] = true; delete downloadedLocal[p]; });
+        files = files.filter(function (f) { return !set[f.pathname]; });
+        totalBytes = files.reduce(function (s, f) { return s + f.size; }, 0);
+        confirmFinishPath = null;
+        broadcastRoom({ type: 'refresh', kind: 'finished-group', groupName: groupName || '' });
+        return { ok: true };
+      } catch (err) {
+        return { error: err && err.message ? err.message : 'ลบไฟล์กลุ่มนี้ไม่สำเร็จ' };
+      } finally {
+        loadingList = false;
+        emit();
+      }
     }
 
     async function finishAll() {
@@ -729,6 +800,8 @@
       downloadFile: downloadFile,
       finishFile: finishFile,
       cancelConfirmFinish: cancelConfirmFinish,
+      setGroup: setGroup,
+      finishMany: finishMany,
       finishAll: finishAll,
       sendQuickText: sendQuickText,
       clearMessages: clearMessages,
@@ -776,6 +849,17 @@
       '.sd-file-card { border: 1px solid var(--line); border-radius: 14px; background: var(--bg-2); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; transition: border-color 160ms ease, box-shadow 160ms ease; }',
       '.sd-file-card:hover { border-color: var(--line-2); }',
       '.sd-file-card.is-dl { border-color: rgba(63,191,143,0.42); }',
+      '.sd-file-card.is-sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); }',
+      '.sd-up-meta { display: flex; flex-wrap: wrap; gap: 8px; }',
+      '.sd-up-meta .sd-input { flex: 1 1 220px; min-width: 0; }',
+      '.sd-chk { width: 18px; height: 18px; margin-top: 12px; flex: none; accent-color: var(--accent); cursor: pointer; }',
+      '.sd-sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--accent-line); background: var(--accent-soft); }',
+      '.sd-group-box { border: 1px solid var(--accent-line); border-radius: 15px; background: linear-gradient(180deg, var(--accent-soft) 0%, var(--bg-2) 56px); padding: 12px; display: flex; flex-direction: column; gap: 10px; }',
+      '.sd-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }',
+      '.sd-group-title { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }',
+      '.sd-group-badge { font-size: 11.5px; font-weight: 500; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 2px 9px; white-space: nowrap; }',
+      '.sd-group-body { display: flex; flex-direction: column; gap: 8px; }',
+      '.sd-group-body .sd-file-card { background: var(--panel); }',
       '.sd-file-top { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }',
       '.sd-ftype { width: 44px; height: 44px; flex: none; border-radius: 11px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }',
       '.sd-ftype-ico { font-size: 19px; line-height: 1; }',
@@ -813,8 +897,14 @@
     var showTextComposer = false;
     var editingName = false;
     var nameDraft = '';
+    var groupDraft = '';
     var noteDraft = '';
     var textDraft = '';
+    var selectedPaths = {};
+    var selGroupDraft = '';
+    var renamingGroup = '';
+    var renameDraft = '';
+    var confirmGroup = '';
     var roomInput = initialRoom === 'TEAM' ? '' : initialRoom;
     var noticeText = '';
     var noticeTimer = null;
@@ -849,10 +939,19 @@
           flash('✓ จบงานและลบไฟล์ ' + ev.fileName + ' ออกจากระบบแล้ว');
         } else if (ev.kind === 'finished-all') {
           flash('✓ ลบไฟล์ทั้งหมดในห้องนี้เรียบร้อยแล้ว');
+        } else if (ev.kind === 'grouped') {
+          flash(ev.groupName ? ('📁 อัปเดตกรุ๊ปงาน: ' + ev.groupName) : '📁 อัปเดตการจัดกลุ่มไฟล์แล้ว');
+        } else if (ev.kind === 'finished-group') {
+          flash('✓ จบงานกลุ่ม' + (ev.groupName ? (' "' + ev.groupName + '"') : '') + ' และลบไฟล์ออกแล้ว');
         }
       },
       onState: function (st) {
         lastState = st;
+        if (st && Array.isArray(st.files)) {
+          var live = {};
+          st.files.forEach(function (f) { live[f.pathname] = true; });
+          Object.keys(selectedPaths).forEach(function (p) { if (!live[p]) delete selectedPaths[p]; });
+        }
         render();
       }
     });
@@ -860,8 +959,9 @@
     hiddenFileInput.addEventListener('change', function () {
       if (hiddenFileInput.files && hiddenFileInput.files.length) {
         var noteToSend = noteDraft;
+        var groupToSend = groupDraft;
         noteDraft = '';
-        session.uploadFiles(hiddenFileInput.files, noteToSend).then(function (res) {
+        session.uploadFiles(hiddenFileInput.files, noteToSend, groupToSend).then(function (res) {
           if (res && res.error) flash(res.error);
         });
       }
@@ -1002,9 +1102,17 @@
       }
 
       /* 5. Hero Upload Dropzone */
+      var groupedData = groupDropFiles(st.files);
+      var existingGroupNames = groupedData.groups.map(function (g) { return g.title; });
       if (hasValidRoom) {
         html += '<div style="display:flex;flex-direction:column;gap:8px;">'
-          + '<input type="text" data-sd="note-input" class="sd-input" maxlength="100" value="' + escapeHtml(noteDraft) + '" placeholder="หมายเหตุแนบกับไฟล์ (ไม่บังคับ) เช่น คลิปกล้องชั้น 3 ช่วง 14:00">'
+          + '<div class="sd-up-meta">'
+          + '<input type="text" data-sd="group-input" list="sd-group-datalist" class="sd-input" maxlength="80" value="' + escapeHtml(groupDraft) + '" placeholder="📁 หัวข้องาน / ชื่อกรุ๊ป (ไม่บังคับ — เว้นว่างได้)">'
+          + '<input type="text" data-sd="note-input" class="sd-input" maxlength="100" value="' + escapeHtml(noteDraft) + '" placeholder="💬 หมายเหตุแนบกับไฟล์ (ไม่บังคับ) เช่น คลิปกล้องชั้น 3">'
+          + '</div>'
+          + '<datalist id="sd-group-datalist">'
+          + existingGroupNames.map(function (t) { return '<option value="' + escapeHtml(t) + '"></option>'; }).join('')
+          + '</datalist>'
           + '<div class="sd-dropzone" data-sd="dropzone" role="button" tabindex="0">'
           + '<div class="sd-dz-icon">☁️</div>'
           + '<div style="font-size:14.5px;font-weight:600;color:var(--text);">ลากไฟล์มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์ฝากส่ง</div>'
@@ -1043,9 +1151,16 @@
 
       /* 7. Waiting Files Queue (Download -> Finish & Eject!) */
       if (hasValidRoom) {
+        var selectedList = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
+        var hasGroupedSelected = selectedList.some(function (p) {
+          var found = st.files.filter(function (x) { return x.pathname === p; })[0];
+          return found && !!String(found.group || '').trim();
+        });
+
         html += '<div class="sd-queue-head">'
           + '<div style="font-weight:600;font-size:14px;">รายการไฟล์ที่รอรับในห้องนี้'
           + (st.files.length ? (' <span style="font-weight:400;color:var(--muted);font-size:12.5px;">(' + st.files.length + ' ไฟล์ · รวม ' + escapeHtml(formatBytes(st.totalBytes)) + ')</span>') : '')
+          + (st.files.length ? '<div style="font-weight:400;font-size:11.5px;color:var(--dim);margin-top:2px;">ติ๊กเลือกไฟล์เพื่อจัดกรุ๊ปและตั้งชื่อหัวข้องานได้ (ถ้าไม่กรุ๊ปจะเรียงตามปกติ)</div>' : '')
           + '</div>';
         if (st.files.length > 1) {
           if (confirmAll) {
@@ -1060,60 +1175,107 @@
         }
         html += '</div>';
 
+        if (selectedList.length > 0) {
+          html += '<div class="sd-sel-bar">'
+            + '<span style="font-weight:600;font-size:12.5px;color:var(--accent);white-space:nowrap;">เลือกแล้ว ' + selectedList.length + ' ไฟล์</span>'
+            + '<input type="text" data-sd="sel-group-input" list="sd-group-datalist" class="sd-input" maxlength="80" value="' + escapeHtml(selGroupDraft) + '" placeholder="พิมพ์ข้อความ / หัวข้องานที่ต้องการกรุ๊ป…" style="flex:1 1 200px;min-width:0;min-height:34px;">'
+            + '<button type="button" class="sd-btn primary" data-sd="apply-group" ' + (st.loadingList ? 'disabled' : '') + ' style="min-height:34px;padding:0 12px;font-size:12px;">📁 จัดกลุ่ม (' + selectedList.length + ')</button>'
+            + (hasGroupedSelected ? ('<button type="button" class="sd-btn" data-sd="ungroup-sel" ' + (st.loadingList ? 'disabled' : '') + ' style="min-height:34px;padding:0 10px;font-size:12px;">แยกออกจากกลุ่ม</button>') : '')
+            + '<button type="button" class="sd-btn" data-sd="clear-sel" style="min-height:34px;padding:0 9px;font-size:12px;">ยกเลิก</button>'
+            + '</div>';
+        }
+
+        function renderFileCard(f) {
+          var ft = fileIconFor(f.name);
+          var busy = st.busyPaths[f.pathname];
+          var wasDl = !!st.downloadedLocal[f.pathname];
+          var isConfirming = st.confirmFinishPath === f.pathname;
+          var isSel = !!selectedPaths[f.pathname];
+
+          var out = '<div class="sd-file-card ' + (wasDl ? 'is-dl ' : '') + (isSel ? 'is-sel' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
+            + '<div class="sd-file-top">'
+            + '<input type="checkbox" class="sd-chk" data-sd="select-file" data-path="' + escapeHtml(f.pathname) + '" ' + (isSel ? 'checked' : '') + ' title="เลือกไฟล์นี้เพื่อจัดกลุ่ม">'
+            + '<div class="sd-ftype"><span class="sd-ftype-ico">' + ft.icon + '</span><span class="sd-ftype-tag">' + escapeHtml(ft.tag) + '</span></div>'
+            + '<div class="sd-file-meta">'
+            + '<div class="sd-file-name">' + escapeHtml(f.name) + '</div>'
+            + '<div class="sd-file-sub">'
+            + '<span class="sd-size-tag">' + escapeHtml(formatBytes(f.size)) + '</span>'
+            + (f.uploader ? ('<span>จาก: <b style="color:var(--muted);">' + escapeHtml(f.uploader) + '</b></span>') : '')
+            + '<span>' + escapeHtml(formatTimeAgo(f.uploadedAt)) + '</span>'
+            + '<span>· ' + escapeHtml(formatExpiresIn(f.expiresAt)) + '</span>'
+            + '</div></div></div>';
+
+          if (f.note) {
+            out += '<div class="sd-note-chip">💬 ' + escapeHtml(f.note) + '</div>';
+          }
+
+          if (wasDl) {
+            var dlHref = typeof st.downloadedLocal[f.pathname] === 'string' ? st.downloadedLocal[f.pathname] : '';
+            out += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ เริ่มดาวน์โหลดผ่านเว็บนี้แล้ว — เมื่อโหลดเสร็จกด "จบงาน" เพื่อดีดไฟล์ออก'
+              + (dlHref ? (' · <a href="' + escapeHtml(dlHref) + '" download="' + escapeHtml(f.name) + '" style="color:var(--accent);text-decoration:underline;">คลิกที่นี่หากไม่เริ่มโหลดอัตโนมัติ</a>') : '')
+              + '</div>';
+          }
+
+          if (isConfirming) {
+            out += '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;border:1px solid rgba(232,115,95,0.45);background:rgba(232,115,95,0.1);">'
+              + '<span style="font-size:12.5px;color:var(--danger);font-weight:500;">ยืนยันจบงานและลบไฟล์นี้ออกจากเว็บถาวร? (กู้คืนไม่ได้)</span>'
+              + '<div style="display:flex;gap:6px;">'
+              + '<button type="button" class="sd-btn danger" data-sd="finish-confirm" data-path="' + escapeHtml(f.pathname) + '" style="min-height:32px;">ยืนยันลบออกทันที</button>'
+              + '<button type="button" class="sd-btn" data-sd="finish-cancel" style="min-height:32px;">ยกเลิก</button>'
+              + '</div></div>';
+          } else {
+            out += '<div class="sd-file-actions">'
+              + '<button type="button" class="sd-btn primary" data-sd="download" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
+              + (busy === 'downloading' ? 'กำลังสร้างลิงก์โหลด…' : '↓ ดาวน์โหลดไฟล์')
+              + '</button>'
+              + '<button type="button" class="sd-btn ' + (wasDl ? 'ok' : 'danger') + '" data-sd="finish" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
+              + (busy === 'finishing' ? 'กำลังดีดไฟล์ออก…' : '✓ จบงาน (ดีดไฟล์ออก)')
+              + '</button>'
+              + '</div>';
+          }
+          out += '</div>';
+          return out;
+        }
+
         if (st.loadingList && !st.files.length) {
           html += '<div class="sd-empty">กำลังโหลดรายการไฟล์ในห้อง…</div>';
         } else if (!st.files.length) {
           html += '<div class="sd-empty">ยังไม่มีไฟล์ค้างอยู่ในห้องนี้ · เมื่อกด "จบงาน" ไฟล์จะถูกลบออกจากเซิร์ฟเวอร์ทันที</div>';
         } else {
           html += '<div class="sd-list">';
-          st.files.forEach(function (f) {
-            var ft = fileIconFor(f.name);
-            var busy = st.busyPaths[f.pathname];
-            var wasDl = !!st.downloadedLocal[f.pathname];
-            var isConfirming = st.confirmFinishPath === f.pathname;
-
-            html += '<div class="sd-file-card ' + (wasDl ? 'is-dl' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
-              + '<div class="sd-file-top">'
-              + '<div class="sd-ftype"><span class="sd-ftype-ico">' + ft.icon + '</span><span class="sd-ftype-tag">' + escapeHtml(ft.tag) + '</span></div>'
-              + '<div class="sd-file-meta">'
-              + '<div class="sd-file-name">' + escapeHtml(f.name) + '</div>'
-              + '<div class="sd-file-sub">'
-              + '<span class="sd-size-tag">' + escapeHtml(formatBytes(f.size)) + '</span>'
-              + (f.uploader ? ('<span>จาก: <b style="color:var(--muted);">' + escapeHtml(f.uploader) + '</b></span>') : '')
-              + '<span>' + escapeHtml(formatTimeAgo(f.uploadedAt)) + '</span>'
-              + '<span>· ' + escapeHtml(formatExpiresIn(f.expiresAt)) + '</span>'
-              + '</div></div></div>';
-
-            if (f.note) {
-              html += '<div class="sd-note-chip">💬 ' + escapeHtml(f.note) + '</div>';
-            }
-
-            if (wasDl) {
-              var dlHref = typeof st.downloadedLocal[f.pathname] === 'string' ? st.downloadedLocal[f.pathname] : '';
-              html += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ เริ่มดาวน์โหลดผ่านเว็บนี้แล้ว — เมื่อโหลดเสร็จกด "จบงาน" เพื่อดีดไฟล์ออก'
-                + (dlHref ? (' · <a href="' + escapeHtml(dlHref) + '" download="' + escapeHtml(f.name) + '" style="color:var(--accent);text-decoration:underline;">คลิกที่นี่หากไม่เริ่มโหลดอัตโนมัติ</a>') : '')
+          groupedData.groups.forEach(function (grp) {
+            var isRenaming = renamingGroup === grp.title;
+            var isConfirmGrp = confirmGroup === grp.title;
+            html += '<div class="sd-group-box" data-sd-group="' + escapeHtml(grp.title) + '">'
+              + '<div class="sd-group-head">';
+            if (isRenaming) {
+              html += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1;min-width:0;">'
+                + '<input type="text" data-sd="rename-group-input" class="sd-input" maxlength="80" value="' + escapeHtml(renameDraft) + '" style="flex:1 1 180px;min-width:0;min-height:32px;">'
+                + '<button type="button" class="sd-btn primary" data-sd="rename-group-save" data-group="' + escapeHtml(grp.title) + '" style="min-height:32px;padding:0 10px;font-size:12px;">บันทึกชื่อ</button>'
+                + '<button type="button" class="sd-btn" data-sd="rename-group-cancel" style="min-height:32px;padding:0 9px;font-size:12px;">ยกเลิก</button>'
                 + '</div>';
-            }
-
-            if (isConfirming) {
-              html += '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;border:1px solid rgba(232,115,95,0.45);background:rgba(232,115,95,0.1);">'
-                + '<span style="font-size:12.5px;color:var(--danger);font-weight:500;">ยืนยันจบงานและลบไฟล์นี้ออกจากเว็บถาวร? (กู้คืนไม่ได้)</span>'
-                + '<div style="display:flex;gap:6px;">'
-                + '<button type="button" class="sd-btn danger" data-sd="finish-confirm" data-path="' + escapeHtml(f.pathname) + '" style="min-height:32px;">ยืนยันลบออกทันที</button>'
-                + '<button type="button" class="sd-btn" data-sd="finish-cancel" style="min-height:32px;">ยกเลิก</button>'
-                + '</div></div>';
             } else {
-              html += '<div class="sd-file-actions">'
-                + '<button type="button" class="sd-btn primary" data-sd="download" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
-                + (busy === 'downloading' ? 'กำลังสร้างลิงก์โหลด…' : '↓ ดาวน์โหลดไฟล์')
-                + '</button>'
-                + '<button type="button" class="sd-btn ' + (wasDl ? 'ok' : 'danger') + '" data-sd="finish" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
-                + (busy === 'finishing' ? 'กำลังดีดไฟล์ออก…' : '✓ จบงาน (ดีดไฟล์ออก)')
-                + '</button>'
-                + '</div>';
+              html += '<div class="sd-group-title"><span>📁</span><span>' + escapeHtml(grp.title) + '</span>'
+                + '<span class="sd-group-badge">' + grp.files.length + ' ไฟล์ · ' + escapeHtml(formatBytes(grp.totalBytes)) + '</span></div>';
+              if (isConfirmGrp) {
+                html += '<div style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;">'
+                  + '<span style="font-size:12px;color:var(--danger);">ลบทั้ง ' + grp.files.length + ' ไฟล์ในกลุ่มนี้?</span>'
+                  + '<button type="button" class="sd-btn danger" data-sd="finish-group-confirm" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 10px;font-size:11.5px;">ยืนยันลบทั้งกลุ่ม</button>'
+                  + '<button type="button" class="sd-btn" data-sd="finish-group-cancel" style="min-height:30px;padding:0 9px;font-size:11.5px;">ยกเลิก</button>'
+                  + '</div>';
+              } else {
+                html += '<div style="display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;">'
+                  + '<button type="button" class="sd-btn" data-sd="rename-group" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 9px;font-size:11.5px;">✎ แก้ชื่อ</button>'
+                  + '<button type="button" class="sd-btn" data-sd="ungroup-all" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 9px;font-size:11.5px;">แยกกลุ่ม</button>'
+                  + '<button type="button" class="sd-btn danger" data-sd="finish-group" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 10px;font-size:11.5px;">✓ จบงานกลุ่มนี้</button>'
+                  + '</div>';
+              }
             }
-            html += '</div>';
+            html += '</div><div class="sd-group-body">';
+            grp.files.forEach(function (f) { html += renderFileCard(f); });
+            html += '</div></div>';
           });
+          groupedData.ungrouped.forEach(function (f) { html += renderFileCard(f); });
           html += '</div>';
         }
       }
@@ -1233,6 +1395,9 @@
         textIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') doSendText(); });
       }
 
+      var groupIn = container.querySelector('[data-sd="group-input"]');
+      if (groupIn) groupIn.addEventListener('input', function () { groupDraft = groupIn.value; });
+
       var noteIn = container.querySelector('[data-sd="note-input"]');
       if (noteIn) noteIn.addEventListener('input', function () { noteDraft = noteIn.value; });
 
@@ -1246,11 +1411,117 @@
           e.preventDefault();
           dz.classList.remove('is-drag');
           if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-            var n = noteDraft; noteDraft = '';
-            session.uploadFiles(e.dataTransfer.files, n).then(function (res) { if (res && res.error) flash(res.error); });
+            var n = noteDraft, g = groupDraft; noteDraft = '';
+            session.uploadFiles(e.dataTransfer.files, n, g).then(function (res) { if (res && res.error) flash(res.error); });
           }
         });
       }
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="select-file"]'), function (cb) {
+        cb.addEventListener('change', function () {
+          var p = cb.getAttribute('data-path');
+          if (cb.checked) selectedPaths[p] = true; else delete selectedPaths[p];
+          render();
+        });
+      });
+
+      var selGroupIn = container.querySelector('[data-sd="sel-group-input"]');
+      function applySelectedGroup() {
+        var paths = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
+        var title = String(selGroupDraft || '').trim();
+        if (!paths.length) return;
+        if (!title) { flash('กรุณาพิมพ์ชื่อกรุ๊ป / หัวข้องานก่อน'); if (selGroupIn) selGroupIn.focus(); return; }
+        session.setGroup(paths, title).then(function (res) {
+          if (res && res.error) flash(res.error);
+          else { selectedPaths = {}; selGroupDraft = ''; flash('📁 จัดกลุ่ม ' + paths.length + ' ไฟล์ไว้ใน "' + title + '" แล้ว'); }
+        });
+      }
+      if (selGroupIn) {
+        selGroupIn.addEventListener('input', function () { selGroupDraft = selGroupIn.value; });
+        selGroupIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') applySelectedGroup(); });
+      }
+      var applyGroupBtn = container.querySelector('[data-sd="apply-group"]');
+      if (applyGroupBtn) applyGroupBtn.addEventListener('click', applySelectedGroup);
+
+      var ungroupSelBtn = container.querySelector('[data-sd="ungroup-sel"]');
+      if (ungroupSelBtn) ungroupSelBtn.addEventListener('click', function () {
+        var paths = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
+        if (!paths.length) return;
+        session.setGroup(paths, '').then(function (res) {
+          if (res && res.error) flash(res.error);
+          else { selectedPaths = {}; selGroupDraft = ''; flash('✓ แยกไฟล์ออกจากกลุ่มเรียบร้อยแล้ว'); }
+        });
+      });
+
+      var clearSelBtn = container.querySelector('[data-sd="clear-sel"]');
+      if (clearSelBtn) clearSelBtn.addEventListener('click', function () { selectedPaths = {}; selGroupDraft = ''; render(); });
+
+      function pathsInGroup(title) {
+        return st.files.filter(function (f) { return String(f.group || '').trim() === title; }).map(function (f) { return f.pathname; });
+      }
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="rename-group"]'), function (b) {
+        b.addEventListener('click', function () {
+          renamingGroup = b.getAttribute('data-group') || '';
+          renameDraft = renamingGroup;
+          confirmGroup = '';
+          render();
+          var ri = container.querySelector('[data-sd="rename-group-input"]');
+          if (ri) { ri.focus(); ri.select(); }
+        });
+      });
+      var renameIn = container.querySelector('[data-sd="rename-group-input"]');
+      function commitRenameGroup(oldTitle) {
+        var nextTitle = String(renameDraft || '').trim();
+        if (!nextTitle) { flash('กรุณาใส่ชื่อกรุ๊ป'); return; }
+        var paths = pathsInGroup(oldTitle);
+        renamingGroup = ''; renameDraft = '';
+        if (!paths.length || nextTitle === oldTitle) { render(); return; }
+        session.setGroup(paths, nextTitle).then(function (res) {
+          if (res && res.error) flash(res.error);
+          else flash('✓ เปลี่ยนชื่อกรุ๊ปเป็น "' + nextTitle + '" แล้ว');
+        });
+      }
+      if (renameIn) {
+        renameIn.addEventListener('input', function () { renameDraft = renameIn.value; });
+        renameIn.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') commitRenameGroup(renamingGroup);
+          else if (e.key === 'Escape') { renamingGroup = ''; renameDraft = ''; render(); }
+        });
+      }
+      var renameSaveBtn = container.querySelector('[data-sd="rename-group-save"]');
+      if (renameSaveBtn) renameSaveBtn.addEventListener('click', function () { commitRenameGroup(renameSaveBtn.getAttribute('data-group') || ''); });
+      var renameCancelBtn = container.querySelector('[data-sd="rename-group-cancel"]');
+      if (renameCancelBtn) renameCancelBtn.addEventListener('click', function () { renamingGroup = ''; renameDraft = ''; render(); });
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="ungroup-all"]'), function (b) {
+        b.addEventListener('click', function () {
+          var title = b.getAttribute('data-group') || '';
+          var paths = pathsInGroup(title);
+          if (!paths.length) return;
+          session.setGroup(paths, '').then(function (res) {
+            if (res && res.error) flash(res.error);
+            else flash('✓ แยกกรุ๊ป "' + title + '" กลับเป็นรายการปกติแล้ว');
+          });
+        });
+      });
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="finish-group"]'), function (b) {
+        b.addEventListener('click', function () { confirmGroup = b.getAttribute('data-group') || ''; renamingGroup = ''; render(); });
+      });
+      var finishGrpCancel = container.querySelector('[data-sd="finish-group-cancel"]');
+      if (finishGrpCancel) finishGrpCancel.addEventListener('click', function () { confirmGroup = ''; render(); });
+      var finishGrpConfirm = container.querySelector('[data-sd="finish-group-confirm"]');
+      if (finishGrpConfirm) finishGrpConfirm.addEventListener('click', function () {
+        var title = finishGrpConfirm.getAttribute('data-group') || '';
+        var paths = pathsInGroup(title);
+        confirmGroup = '';
+        if (!paths.length) { render(); return; }
+        session.finishMany(paths, title).then(function (res) {
+          if (res && res.error) flash(res.error);
+          else flash('✓ จบงานกลุ่ม "' + title + '" และลบไฟล์ออกแล้ว');
+        });
+      });
 
       var pickBtn = container.querySelector('[data-sd="pick-files"]');
       if (pickBtn) pickBtn.addEventListener('click', function (e) { e.stopPropagation(); hiddenFileInput.value = ''; hiddenFileInput.click(); });
@@ -1357,6 +1628,7 @@
     detectDevice: detectDevice,
     buildDropUrl: buildDropUrl,
     normalizePeers: normalizePeers,
+    groupDropFiles: groupDropFiles,
     createSession: createSession,
     mount: mount
   };
