@@ -146,6 +146,16 @@
     return id;
   }
 
+  function formatRoutePath(ev) {
+    if (!ev) return '—';
+    var rp = Array.isArray(ev.routePath) ? ev.routePath.filter(Boolean) : [];
+    if (rp.length >= 2) return rp.map(camWithCh).join(' → ');
+    var a = ev.entryCam ? camWithCh(ev.entryCam) : '';
+    var b = ev.parkCam && ev.parkCam !== ev.entryCam ? camWithCh(ev.parkCam) : '';
+    if (a && b) return a + ' → ' + b;
+    return a || b || '—';
+  }
+
   function resolveRemoteCameras(preset, singleCam) {
     if (preset === 'one') return [String(singleCam || 'FD-OD-2-7').trim().toUpperCase()];
     if (preset === 'hybrid') return CAMERAS.filter(function (c) { return c.role === 'hybrid'; }).map(function (c) { return c.id; });
@@ -287,9 +297,9 @@
     var now = Date.now();
     var today = new Date(now + 7 * 3600 * 1000).toISOString().slice(0, 10);
     var rows = [
-      { id: 'demo_1', date: today, capturedAt: now - 4 * 60000, plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 96, entryCam: 'FD-OD-2-7', parkCam: 'FD-OD-2-4', zone: 'ลานจอด โซน 2', vehicleType: 'SUV', vehicleColor: 'ขาว', staffName: 'พญ. ตัวอย่าง (พรีวิว)', staffDept: 'OPD', isStaff: true, status: 'verified', note: 'พรีวิวตัวอย่าง: จับป้ายที่ทางเข้าและจับจังหวะลงจากรถครบ 2 ช็อต', source: 'demo' },
-      { id: 'demo_2', date: today, capturedAt: now - 16 * 60000, plate: 'กข 4521', province: 'ระยอง', plateConf: 91, entryCam: 'FD-OD-1-1', parkCam: 'FD-OD-1-6', zone: 'ลานจอด โซน 1', vehicleType: 'เก๋ง', vehicleColor: 'เทา', staffName: '', staffDept: '', isStaff: false, status: 'alert', note: 'พรีวิวตัวอย่าง: ไม่พบในทะเบียนเจ้าหน้าที่ — รอตรวจยืนยัน', source: 'demo' },
-      { id: 'demo_3', date: today, capturedAt: now - 31 * 60000, plate: 'ขค 9012', province: 'ชลบุรี', plateConf: 94, entryCam: 'FD-OD-5-2', parkCam: 'FD-OD-5-5', zone: 'ลานจอด โซน 5', vehicleType: 'กระบะ', vehicleColor: 'ดำ', staffName: 'คุณสมชาย (พรีวิว)', staffDept: 'วิศวกรรม', isStaff: true, status: 'pending', note: 'พรีวิวตัวอย่าง: กล้องโซน 5 ผสมจับป้าย + จุดจอด', source: 'demo' }
+      { id: 'demo_1', date: today, capturedAt: now - 4 * 60000, plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 96, entryCam: 'FD-OD-2-1', parkCam: 'FD-OD-2-4', zone: 'ลานจอด โซน 2', vehicleType: 'SUV', vehicleColor: 'ขาว', routePath: ['FD-OD-2-1', 'FD-OD-2-4', 'FD-OD-2-7'], matchScore: 93, matchReason: 'Re-ID ภาพรถ 91% + ผังกล้องต่อเนื่อง', exitProof: 'spawn_at_door_parked', visitCount: 5, driverMatch: 'ตรงผู้ขับเดิม 89%', driverOutfit: 'เสื้อสีขาว · กางเกงสีดำ', staffName: 'พญ. ตัวอย่าง (พรีวิว)', staffDept: 'OPD', isStaff: true, status: 'verified', note: 'พรีวิวตัวอย่าง: กล้องส่งต่อข้ามจุดอัตโนมัติและยืนยันคนลงจากประตูรถคันนี้', source: 'demo' },
+      { id: 'demo_2', date: today, capturedAt: now - 16 * 60000, plate: 'กข 4521', province: 'ระยอง', plateConf: 91, entryCam: 'FD-OD-1-1', parkCam: 'FD-OD-1-6', zone: 'ลานจอด โซน 1', vehicleType: 'เก๋ง', vehicleColor: 'เทา', routePath: ['FD-OD-1-1', 'FD-OD-1-4', 'FD-OD-1-6'], matchScore: 86, matchReason: 'Re-ID ภาพรถ 84% + ผังกล้องต่อเนื่อง', exitProof: 'spawn_at_door_parked', visitCount: 2, driverMatch: 'ผู้ขับลักษณะต่างจากเดิม (61%)', driverOutfit: 'เสื้อสีแดง · กางเกงสีดำ', staffName: '', staffDept: '', isStaff: false, status: 'alert', note: 'พรีวิวตัวอย่าง: ไม่พบในทะเบียนเจ้าหน้าที่ — รอตรวจยืนยัน', source: 'demo' },
+      { id: 'demo_3', date: today, capturedAt: now - 31 * 60000, plate: 'ขค 9012', province: 'ชลบุรี', plateConf: 94, entryCam: 'FD-OD-5-2', parkCam: 'FD-OD-5-5', zone: 'ลานจอด โซน 5', vehicleType: 'กระบะ', vehicleColor: 'ดำ', routePath: ['FD-OD-5-2', 'FD-OD-5-5'], matchScore: 95, matchReason: 'ตรงเลขทะเบียนข้ามกล้อง', exitProof: 'spawn_at_door', visitCount: 1, driverMatch: 'บันทึกผู้ขับครั้งแรกของรถคันนี้', driverOutfit: 'เสื้อสีน้ำเงิน · กางเกงสีเทา', staffName: 'คุณสมชาย (พรีวิว)', staffDept: 'วิศวกรรม', isStaff: true, status: 'pending', note: 'พรีวิวตัวอย่าง: กล้องโซน 5 ผสมจับป้าย + จุดจอด', source: 'demo' }
     ];
     return rows.map(function (r) {
       var t = formatTime(r.capturedAt);
@@ -403,6 +413,7 @@
       '.scai-cam-chip.active .scai-cam-cnt { background: rgba(255,255,255,0.22); color: #ffffff; }',
       '.scai-cam-chip.is-selected { border-color: var(--ok); background: rgba(43,146,112,0.08); }',
       '.scai-cam-chip.is-scanning { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }',
+      '.scai-cam-chip.is-relay { border-color: #0284c7; background: rgba(2,132,199,0.08); box-shadow: 0 0 0 2px rgba(2,132,199,0.14); }',
       '.scai-cam-cnt { font-size: 10px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }',
       /* Filter & Detailed Table */
       '.scai-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }',
@@ -451,6 +462,13 @@
       '.scai-shift-pill:hover { border-color: var(--accent); color: var(--accent); }',
       '.scai-shift-pill.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }',
       '.scai-route-pill { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); font-size: 11.5px; color: var(--text); font-weight: 600; }',
+      '.scai-proof-row { display: flex; flex-wrap: wrap; gap: 6px; }',
+      '.scai-proof-pill { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }',
+      '.scai-proof-pill.ok { background: rgba(43,146,112,0.10); border-color: rgba(43,146,112,0.35); color: var(--ok); }',
+      '.scai-proof-pill.info { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }',
+      '.scai-proof-pill.warn { background: rgba(168,128,42,0.12); border-color: rgba(168,128,42,0.38); color: var(--warn); }',
+      '.scai-relay-bar { margin-top: 10px; padding: 9px 12px; border-radius: 11px; border: 1px solid var(--accent-line); background: var(--panel-2); display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 11.5px; }',
+      '.scai-relay-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line-2); color: var(--text); font-weight: 600; font-family: "IBM Plex Mono", monospace; font-size: 11px; }',
       '.scai-case-nav { display: inline-flex; align-items: center; gap: 5px; }',
       '@media (max-width: 920px) { .scai-monitor-grid, .scai-live-grid { grid-template-columns: 1fr; } }',
       '@media (max-width: 620px) { .scai-monitor-screens { grid-template-columns: 1fr; } }'
@@ -1054,7 +1072,34 @@
             : (agOnline
               ? '<span style="color:var(--ok);">● เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' ออนไลน์พร้อมรับคำสั่งทันที</span>'
               : '<span>💡 เปิดแอป <b>START_SOC_AI</b> ค้างไว้ที่เครื่องกล้องเพื่อให้รับคำสั่งจากเว็บได้ตลอด</span>')))
-        + '</div></div></div></div></section>';
+        + '</div></div></div></div>';
+
+      /* Cooperative 18-Camera Live Relay Strip (shown when activeJourneys or AI memory is present, or in Demo Mode) */
+      var liveJourneys = demoMode
+        ? [
+            { plate: 'ฉจ 8794', vehicleType: 'SUV', vehicleColor: 'ขาว', route: ['FD-OD-2-1', 'FD-OD-2-4', 'FD-OD-2-7'], matchScore: 93, visitCount: 5, state: 'exited' },
+            { plate: 'กข 4521', vehicleType: 'เก๋ง', vehicleColor: 'เทา', route: ['FD-OD-1-1', 'FD-OD-1-4'], matchScore: 86, visitCount: 2, state: 'tracking' }
+          ]
+        : (ag && Array.isArray(ag.activeJourneys) ? ag.activeJourneys : []);
+      var memCnt = demoMode ? 24 : Number((ag && ag.memoryCount) || 0);
+      var reidName = demoMode ? 'MobileNetV3 · 0 โทเค้น' : ((ag && ag.reidBackend === 'mobilenetv3') ? 'MobileNetV3 · 0 โทเค้น' : (ag && ag.reidBackend ? 'OpenCV Re-ID · 0 โทเค้น' : ''));
+      if (liveJourneys.length > 0 || memCnt > 0) {
+        html += '<div class="scai-relay-bar">'
+          + '<span style="font-weight:700;color:var(--accent);">🔗 ส่งต่อภาพข้ามกล้อง 18 ตัว:</span>'
+          + (memCnt > 0 ? ('<span class="scai-proof-pill info">🧠 ความจำรถสะสม ' + memCnt + ' คัน' + (reidName ? (' · ' + escapeHtml(reidName)) : '') + '</span>') : '')
+          + liveJourneys.slice(0, 4).map(function (j) {
+              var rTxt = (Array.isArray(j.route) && j.route.length) ? j.route.map(function (cid) {
+                for (var ci = 0; ci < CAMERAS.length; ci++) { if (CAMERAS[ci].id === cid) return 'D' + CAMERAS[ci].ch; }
+                return cid;
+              }).join('→') : (j.lastCam || '');
+              return '<span class="scai-relay-chip">🚗 ' + escapeHtml(j.plate || 'กำลังติดตาม')
+                + (rTxt ? (' · ' + escapeHtml(rTxt)) : '')
+                + (j.matchScore ? (' · ' + j.matchScore + '%') : '')
+                + '</span>';
+            }).join('')
+          + '</div>';
+      }
+      html += '</section>';
 
       /* 2. Dedicated Detail Monitor Screen + Case Nav + Detection Timeline */
       var selIdx = selectedEv ? visible.findIndex(function (x) { return x.id === selectedEv.id; }) : -1;
@@ -1102,7 +1147,15 @@
           + '</span>'
           + (selectedEv.plateConf ? ('<span class="scai-conf">ความแม่นยำ AI ' + selectedEv.plateConf + '%</span>') : '')
           + '</div>'
-          + '<div class="scai-route-pill"><span>🛣️ ' + escapeHtml(camWithCh(selectedEv.entryCam)) + (selectedEv.parkCam && selectedEv.parkCam !== selectedEv.entryCam ? (' → ' + escapeHtml(camWithCh(selectedEv.parkCam))) : '') + '</span><span style="color:var(--muted);font-weight:500;">· ' + escapeHtml(selectedEv.zone || 'ไม่ระบุโซน') + '</span></div>'
+          + '<div class="scai-route-pill"><span>🛣️ ' + escapeHtml(formatRoutePath(selectedEv)) + '</span><span style="color:var(--muted);font-weight:500;">· ' + escapeHtml(selectedEv.zone || 'ไม่ระบุโซน') + '</span></div>'
+          + ((selectedEv.exitProof || selectedEv.matchScore || selectedEv.visitCount || selectedEv.driverMatch || selectedEv.driverOutfit)
+            ? ('<div class="scai-proof-row">'
+              + (selectedEv.exitProof && String(selectedEv.exitProof).indexOf('spawn_at_door') === 0 ? '<span class="scai-proof-pill ok" title="ตรวจยืนยันว่าบุคคลปรากฏตัวจากบริเวณประตูรถหลังรถเข้าจอด ไม่ใช่คนเดินผ่าน">✓ ยืนยันลงจากประตูรถคันนี้</span>' : '')
+              + (selectedEv.matchScore > 0 ? ('<span class="scai-proof-pill info" title="' + escapeHtml(selectedEv.matchReason || 'จับคู่ข้ามกล้องด้วย Visual Re-ID') + '">🔗 ส่งต่อข้ามกล้อง ' + selectedEv.matchScore + '%</span>') : '')
+              + (selectedEv.visitCount > 0 ? ('<span class="scai-proof-pill">🧠 จำรถคันนี้ (ครั้งที่ ' + selectedEv.visitCount + ')</span>') : '')
+              + (selectedEv.driverMatch ? ('<span class="scai-proof-pill ' + (String(selectedEv.driverMatch).indexOf('ต่างจากเดิม') >= 0 ? 'warn' : 'ok') + '">👤 ' + escapeHtml(selectedEv.driverMatch) + (selectedEv.driverOutfit ? (' · ' + escapeHtml(selectedEv.driverOutfit)) : '') + '</span>') : (selectedEv.driverOutfit ? ('<span class="scai-proof-pill">👕 ' + escapeHtml(selectedEv.driverOutfit) + '</span>') : ''))
+              + '</div>')
+            : '')
           + (selectedEv.vehicleType || selectedEv.vehicleColor ? ('<div style="font-size:12px;color:var(--muted);">🚗 ลักษณะรถ: <b style="color:var(--text);">' + escapeHtml([selectedEv.vehicleType, selectedEv.vehicleColor].filter(Boolean).join(' สี')) + '</b></div>') : '')
           + '<div class="scai-timeline">'
           + '<div class="scai-tl-item"><span class="scai-tl-dot"></span><span class="scai-tl-title">① จุดจับป้ายทะเบียน</span><span class="scai-tl-sub">กล้อง <b style="color:var(--text);">' + escapeHtml(camWithCh(selectedEv.entryCam)) + '</b> · เวลา <b style="color:var(--text);">' + escapeHtml(selTime) + '</b> (' + escapeHtml(selDate) + ')</span></div>'
@@ -1164,6 +1217,16 @@
         + '<div class="scai-cam-groups">';
 
       var scanCamStr = ag && agOnline && ag.currentCam ? String(ag.currentCam) : '';
+      var relayCamSet = {};
+      liveJourneys.forEach(function (j) {
+        (Array.isArray(j.route) ? j.route : []).forEach(function (cid) { relayCamSet[cid] = true; });
+      });
+      var selRouteSet = {};
+      if (selectedEv) {
+        if (selectedEv.entryCam) selRouteSet[selectedEv.entryCam] = true;
+        if (selectedEv.parkCam) selRouteSet[selectedEv.parkCam] = true;
+        (Array.isArray(selectedEv.routePath) ? selectedEv.routePath : []).forEach(function (cid) { selRouteSet[cid] = true; });
+      }
       [
         { key: 'plate',  title: '🎯 จุดจับป้ายทะเบียน (3 ตัว)',       list: camByRole.plate },
         { key: 'hybrid', title: '⚡ ผสม ป้าย + จุดจอด (4 ตัว)',       list: camByRole.hybrid },
@@ -1175,9 +1238,10 @@
         grp.list.forEach(function (c) {
           var cnt = stats.byCam[c.id] || 0;
           var isAct = activeCam === c.id;
-          var isSelCam = !!(selectedEv && (selectedEv.entryCam === c.id || selectedEv.parkCam === c.id));
+          var isSelCam = !!selRouteSet[c.id];
+          var isRelay = !!relayCamSet[c.id];
           var isScan = !!(scanCamStr && scanCamStr.indexOf(c.id) >= 0);
-          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + (isSelCam ? ' is-selected' : '') + (isScan ? ' is-scanning' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '" title="ช่อง D' + c.ch + ' · ' + escapeHtml(c.zone) + ' · ' + escapeHtml(c.label) + '">'
+          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + (isSelCam ? ' is-selected' : '') + (isRelay ? ' is-relay' : '') + (isScan ? ' is-scanning' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '" title="ช่อง D' + c.ch + ' · ' + escapeHtml(c.zone) + ' · ' + escapeHtml(c.label) + (isRelay ? ' · กำลังส่งต่อรถข้ามกล้อง' : '') + '">'
             + '<span style="opacity:0.7;">D' + c.ch + '</span><span>' + escapeHtml(c.id) + '</span>'
             + (cnt ? ('<span class="scai-cam-cnt">' + cnt + '</span>') : '')
             + '</button>';
@@ -1557,6 +1621,7 @@
     calcRangeMinutes: calcRangeMinutes,
     formatDurationThai: formatDurationThai,
     estimateJobTiming: estimateJobTiming,
+    formatRoutePath: formatRoutePath,
     buildSampleEvents: buildSampleEvents,
     buildAgentSnippet: buildAgentSnippet,
     mount: mount
