@@ -45,6 +45,11 @@ test('SOCCctvAi normalizes Thai plates, matches staff whitelist, computes stats,
   assert.strictEqual(ui.formatDurationThai(45), '45 วิ');
   assert.strictEqual(ui.formatDurationThai(380), '6 นาที 20 วิ');
   assert.strictEqual(ui.formatDurationThai(4500), '1 ชม. 15 นาที');
+  assert.ok(ui.estimateJobTiming('live', 18, 0).includes('ไม่จำกัดเวลา'));
+  assert.ok(ui.estimateJobTiming('live', 18, 0).includes('18 กล้อง'));
+  assert.ok(ui.estimateJobTiming('playback', 18, 120).includes('120 นาที'));
+  assert.ok(ui.estimateJobTiming('playback', 18, 120).includes('18 กล้อง'));
+  assert.ok(ui.estimateJobTiming('test', 1, 0).includes('3–5 วินาที'));
 });
 
 test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection events', async () => {
