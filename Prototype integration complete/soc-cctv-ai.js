@@ -10,6 +10,23 @@
 
   var NVR_IP = '192.168.25.205';
   var STAFF_STORAGE_KEY = 'soc_cctv_ai_staff_v1';
+  var DISABLED_STORAGE_KEY = 'soc_cctv_ai_disabled_v1';
+
+  function isSystemDisabled(storage) {
+    var st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!st || !st.getItem) return false;
+    try { return st.getItem(DISABLED_STORAGE_KEY) === '1'; } catch (_) { return false; }
+  }
+
+  function setSystemDisabled(disabled, storage) {
+    var st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!st) return;
+    try {
+      if (disabled) st.setItem(DISABLED_STORAGE_KEY, '1');
+      else if (st.removeItem) st.removeItem(DISABLED_STORAGE_KEY);
+      else st.setItem(DISABLED_STORAGE_KEY, '0');
+    } catch (_) {}
+  }
 
   var CAMERAS = [
     { id: 'FD-OD-1-1', ch: 1,  role: 'plate',  zone: 'ทางเข้า โซน 1', label: 'เก็บป้ายทะเบียน' },
@@ -517,6 +534,7 @@
     var showStaffDrawer = false;
     var staffText = '';
     try { staffText = localStorage.getItem(STAFF_STORAGE_KEY) || ''; } catch (_) {}
+    var systemDisabled = isSystemDisabled();
     var editingId = '';
     var editDraft = { plate: '', staffName: '', note: '' };
     var selectedId = '';
@@ -562,7 +580,7 @@
     }
 
     async function loadEvents(silent) {
-      if (destroyed) return;
+      if (destroyed || systemDisabled) return;
       if (!silent) { loading = true; render(); }
       apiError = '';
       try {
@@ -584,7 +602,7 @@
     }
 
     async function pollLiveStatus() {
-      if (destroyed || demoMode) return;
+      if (destroyed || demoMode || systemDisabled) return;
       try {
         var data = await callApi({ action: 'live_status' });
         if (destroyed) return;
@@ -615,7 +633,7 @@
     }
 
     async function sendRemoteCommand(op) {
-      if (cmdSending) return;
+      if (systemDisabled || cmdSending) return;
       cmdSending = true;
       render();
       try {
@@ -784,6 +802,41 @@
       var prevScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
       var prevHeight = container.offsetHeight || 0;
 
+      if (systemDisabled) {
+        var offHtml = '<div class="scai-root">'
+          + '<section class="scai-hero">'
+          + '<div class="scai-hero-bar">'
+          + '<div style="min-width:0;display:flex;flex-direction:column;gap:4px;">'
+          + '<div class="scai-title-row">'
+          + '<span style="font-size:18px;">📹</span>'
+          + '<b style="font-size:16px;letter-spacing:-0.2px;color:var(--text);">SOC Vision AI</b>'
+          + '<span class="scai-badge-live is-err"><span class="scai-dot"></span><span>ปิดระบบชั่วคราว · หยุดเรียก API (0 Request)</span></span>'
+          + '</div></div>'
+          + '<div class="scai-actions">'
+          + '<button type="button" class="scai-btn primary" data-scai="toggle-power">▶ เปิดระบบ SOC Vision AI</button>'
+          + '</div></div>'
+          + '<div style="background:var(--panel-2);border:1px dashed var(--line-2);border-radius:12px;padding:16px 18px;font-size:13px;color:var(--muted);line-height:1.6;">'
+          + '<b style="color:var(--text);">ปิดระบบ SOC Vision AI บนหน้าเว็บชั่วคราวแล้ว</b><br>'
+          + 'ระบบหยุดการเชื่อมต่อและดึงข้อมูลทั้งหมดบนหน้าเว็บ (0 Request) เพื่อช่วยประหยัดโควต้า Supabase / Vercel — ข้อมูลเดิมไม่ถูกลบ กดปุ่ม <b>▶ เปิดระบบ SOC Vision AI</b> ด้านบนเพื่อกลับมาใช้งานได้ทุกเมื่อ'
+          + '</div>'
+          + '</section></div>';
+        container.innerHTML = offHtml;
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+          var offNowY = window.scrollY || window.pageYOffset || 0;
+          if (Math.abs(offNowY - prevScrollY) > 2) window.scrollTo(prevScrollX, prevScrollY);
+        }
+        Array.prototype.forEach.call(container.querySelectorAll('[data-scai="toggle-power"]'), function (b) {
+          b.addEventListener('click', function () {
+            systemDisabled = false;
+            setSystemDisabled(false);
+            render();
+            loadEvents(false);
+            onFlash('▶ เปิดระบบ SOC Vision AI แล้ว');
+          });
+        });
+        return;
+      }
+
       var staffList = parseStaffLines(staffText);
       var rawList = demoMode ? buildSampleEvents() : events;
       var enriched = enrichEvents(rawList, staffList);
@@ -835,6 +888,7 @@
         + '<button type="button" class="scai-btn ' + (demoMode ? 'warn' : '') + '" data-scai="toggle-demo">' + (demoMode ? '✕ ปิดพรีวิว' : '🧪 พรีวิว') + '</button>'
         + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้า</button>'
         + '<button type="button" class="scai-btn" data-scai="toggle-agent">⚙️ คู่มือ</button>'
+        + '<button type="button" class="scai-btn danger" data-scai="toggle-power" title="ปิดระบบ SOC Vision AI บนหน้าเว็บชั่วคราว (หยุดเรียก API ทั้งหมด ไม่ลบข้อมูลเดิม)">⏻ ปิดระบบ</button>'
         + '</div></div>';
 
       /* Full Live Agent Status Bar + Job Range & ETA (clean light surface) */
@@ -1404,6 +1458,18 @@
         }
       }
 
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="toggle-power"]'), function (b) {
+        b.addEventListener('click', function () {
+          systemDisabled = true;
+          demoMode = false;
+          editingId = '';
+          lightboxEv = null;
+          liveLightbox = false;
+          setSystemDisabled(true);
+          render();
+          onFlash('⏻ ปิดระบบ SOC Vision AI บนหน้าเว็บแล้ว (หยุดเรียก API ทั้งหมด)');
+        });
+      });
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="toggle-demo"]'), function (b) {
         b.addEventListener('click', function () { demoMode = !demoMode; editingId = ''; render(); });
       });
@@ -1606,10 +1672,10 @@
     }
 
     render();
-    loadEvents(false);
+    if (!systemDisabled) loadEvents(false);
     // Idle timer: lightweight live_status every 30s (auto-triggers loadEvents only when eventsFound increases)
     var pollTimer = setInterval(function () {
-      if (destroyed || demoMode || editingId || lightboxEv || liveLightbox) return;
+      if (destroyed || systemDisabled || demoMode || editingId || lightboxEv || liveLightbox) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       var st = agentStatus && agentStatus.state;
       var recentlySent = (Date.now() - lastCmdSentAt) < 45000;
@@ -1618,7 +1684,7 @@
       }
     }, 30000);
     var livePollTimer = setInterval(function () {
-      if (destroyed) return;
+      if (destroyed || systemDisabled) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (demoMode) {
         if (!liveLightbox && !lightboxEv) {
@@ -1635,7 +1701,7 @@
     }, 4000);
 
     return {
-      refresh: function () { loadEvents(false); },
+      refresh: function () { if (!systemDisabled) loadEvents(false); },
       destroy: function () {
         destroyed = true;
         clearInterval(pollTimer);
@@ -1648,6 +1714,9 @@
   var api = {
     NVR_IP: NVR_IP,
     CAMERAS: CAMERAS,
+    DISABLED_STORAGE_KEY: DISABLED_STORAGE_KEY,
+    isSystemDisabled: isSystemDisabled,
+    setSystemDisabled: setSystemDisabled,
     normalizePlate: normalizePlate,
     parseStaffLines: parseStaffLines,
     matchStaff: matchStaff,
