@@ -1,0 +1,91 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const ui = require('../Prototype integration complete/soc-cctv-ai.js');
+const api = require('../api/cctv-ai.js');
+
+test('SOCCctvAi exposes 18 NVR6 cameras across plate, hybrid, and park roles', () => {
+  assert.strictEqual(ui.NVR_IP, '192.168.25.205');
+  assert.strictEqual(ui.CAMERAS.length, 18);
+  assert.strictEqual(ui.CAMERAS.filter((c) => c.role === 'plate').length, 3);
+  assert.strictEqual(ui.CAMERAS.filter((c) => c.role === 'hybrid').length, 4);
+  assert.strictEqual(ui.CAMERAS.filter((c) => c.role === 'park').length, 11);
+});
+
+test('SOCCctvAi normalizes Thai plates, matches staff whitelist, computes stats, and filters events', () => {
+  const staff = ui.parseStaffLines('ฉจ 8794, คุณสมชาย, วิศวกรรม\nกข-1234, พญ.วิภา, OPD');
+  assert.strictEqual(staff.length, 2);
+  assert.strictEqual(ui.normalizePlate('ฉจ-8794 '), 'ฉจ8794');
+
+  const raw = [
+    { id: 'e1', date: '2026-12-18', capturedAt: 200, plate: 'ฉจ8794', entryCam: 'FD-OD-2-7', parkCam: 'FD-OD-2-4', status: 'verified', carImg: 'data:image/jpeg;base64,aa', personImg: 'data:image/jpeg;base64,bb' },
+    { id: 'e2', date: '2026-12-18', capturedAt: 100, plate: 'ขค 9999', entryCam: 'FD-OD-1-1', parkCam: 'FD-OD-1-5', status: 'alert', carImg: 'data:image/jpeg;base64,cc', personImg: '' }
+  ];
+  const enriched = ui.enrichEvents(raw, staff);
+  assert.strictEqual(enriched[0].isStaff, true);
+  assert.strictEqual(enriched[0].staffName, 'คุณสมชาย');
+  assert.strictEqual(enriched[1].isStaff, undefined);
+
+  const stats = ui.computeStats(enriched);
+  assert.strictEqual(stats.total, 2);
+  assert.strictEqual(stats.staff, 1);
+  assert.strictEqual(stats.unknown, 1);
+  assert.strictEqual(stats.dual, 1);
+  assert.strictEqual(stats.byCam['FD-OD-2-7'], 1);
+
+  assert.strictEqual(ui.filterEvents(enriched, { camera: 'FD-OD-1-5' }).length, 1);
+  assert.strictEqual(ui.filterEvents(enriched, { tab: 'staff' }).length, 1);
+  assert.strictEqual(ui.filterEvents(enriched, { query: 'สมชาย' }).length, 1);
+});
+
+test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection events', async () => {
+  const env = { BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_ai_secret', CCTV_AI_KEY: 'agent-secret-123' };
+  const store = [];
+  const bodies = {};
+  const deps = {
+    verifyUser: async (auth) => (auth === 'Bearer valid-jwt' ? { id: 'u1' } : null),
+    list: async ({ prefix }) => ({ blobs: store.filter((b) => b.pathname.startsWith(prefix)), hasMore: false }),
+    get: async (pathname) => (Object.prototype.hasOwnProperty.call(bodies, pathname) ? { statusCode: 200, text: bodies[pathname] } : { statusCode: 404 }),
+    put: async (pathname, body) => {
+      bodies[pathname] = String(body);
+      const rec = { pathname, url: 'https://blob.test/' + pathname, size: bodies[pathname].length, uploadedAt: new Date().toISOString() };
+      const idx = store.findIndex((b) => b.pathname === pathname);
+      if (idx >= 0) store[idx] = rec; else store.push(rec);
+      return rec;
+    },
+    del: async (urls) => {
+      (Array.isArray(urls) ? urls : [urls]).forEach((u) => {
+        const idx = store.findIndex((b) => b.url === u);
+        if (idx >= 0) { delete bodies[store[idx].pathname]; store.splice(idx, 1); }
+      });
+    }
+  };
+
+  /* Unauthorized blocked */
+  const unauth = await api.handleAction({ action: 'list' }, {}, env, deps);
+  assert.strictEqual(unauth.status, 401);
+
+  /* Local Python agent ingests with x-cctv-key */
+  const ing = await api.handleAction({
+    action: 'ingest',
+    event: { id: 'det1', date: '2026-12-18', plate: 'ฉจ 8794', province: 'ชลบุรี', plateConf: 95, entryCam: 'FD-OD-2-7', parkCam: 'FD-OD-2-4', carImg: 'data:image/jpeg;base64,abc', personImg: 'data:image/jpeg;base64,def' }
+  }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
+  assert.strictEqual(ing.status, 200);
+  assert.strictEqual(ing.body.event.plate, 'ฉจ 8794');
+
+  /* Admin Console lists & verifies with Supabase JWT */
+  const listed = await api.handleAction({ action: 'list', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  assert.strictEqual(listed.status, 200);
+  assert.strictEqual(listed.body.events.length, 1);
+
+  const upd = await api.handleAction({
+    action: 'update', id: 'det1', date: '2026-12-18', patch: { status: 'verified', staffName: 'คุณสมชาย' }
+  }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  assert.strictEqual(upd.status, 200);
+  assert.strictEqual(upd.body.event.status, 'verified');
+  assert.strictEqual(upd.body.event.isStaff, true);
+
+  const del = await api.handleAction({ action: 'delete', id: 'det1', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  assert.strictEqual(del.status, 200);
+  assert.strictEqual(del.body.deleted, 1);
+  assert.strictEqual(store.length, 0);
+});
