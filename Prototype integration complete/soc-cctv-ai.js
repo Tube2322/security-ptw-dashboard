@@ -137,23 +137,32 @@
     return Number(p[2]) + '/' + Number(p[1]) + '/' + (Number(p[0]) + 543);
   }
 
+  function camWithCh(camId) {
+    var id = String(camId || '').trim();
+    if (!id) return '—';
+    for (var i = 0; i < CAMERAS.length; i++) {
+      if (CAMERAS[i].id === id) return 'D' + CAMERAS[i].ch + ' · ' + id;
+    }
+    return id;
+  }
+
   function makeHudPlaceholderSvg(kind, camId, plateText, timeText) {
     var isCar = kind === 'car';
-    var accent = isCar ? '#06b6d4' : '#10b981';
-    var label = isCar ? 'ALPR LOCK · ' + (plateText || 'DETECTING') : 'PERSON EXIT TRACKED';
+    var accent = isCar ? '#0f8a99' : '#2b9270';
+    var label = isCar ? 'จับป้ายทะเบียน · ' + (plateText || 'กำลังอ่าน') : 'จับจังหวะคนลงจากรถ';
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">'
       + '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
-      + '<stop offset="0%" stop-color="#07111a"/><stop offset="100%" stop-color="#0f2233"/></linearGradient>'
+      + '<stop offset="0%" stop-color="#f8fafc"/><stop offset="100%" stop-color="#e2e8f0"/></linearGradient>'
       + '<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">'
-      + '<path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(6,182,212,0.12)" stroke-width="1"/></pattern></defs>'
+      + '<path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(15,23,42,0.06)" stroke-width="1"/></pattern></defs>'
       + '<rect width="640" height="360" fill="url(#bg)"/>'
       + '<rect width="640" height="360" fill="url(#grid)"/>'
-      + '<rect x="148" y="88" width="344" height="184" rx="10" fill="rgba(6,182,212,0.06)" stroke="' + accent + '" stroke-width="2" stroke-dasharray="10 6"/>'
-      + '<path d="M148 118 V88 H178 M492 118 V88 H462 M148 242 V272 H178 M492 242 V272 H462" fill="none" stroke="' + accent + '" stroke-width="4"/>'
-      + '<text x="320" y="168" fill="#e2f3ff" font-family="monospace" font-size="24" font-weight="700" text-anchor="middle">' + escapeHtml(isCar ? (plateText || 'VEHICLE') : 'DRIVER EXIT') + '</text>'
-      + '<text x="320" y="202" fill="' + accent + '" font-family="monospace" font-size="14" text-anchor="middle">' + escapeHtml(label) + '</text>'
-      + '<text x="20" y="34" fill="#94a3b8" font-family="monospace" font-size="14">' + escapeHtml(camId + ' · ' + timeText) + '</text>'
-      + '<text x="620" y="340" fill="rgba(148,163,184,0.7)" font-family="monospace" font-size="12" text-anchor="end">PREVIEW SIMULATION</text>'
+      + '<rect x="136" y="84" width="368" height="192" rx="12" fill="#ffffff" fill-opacity="0.72" stroke="' + accent + '" stroke-width="2" stroke-dasharray="10 6"/>'
+      + '<path d="M136 116 V84 H168 M504 116 V84 H472 M136 244 V276 H168 M504 244 V276 H472" fill="none" stroke="' + accent + '" stroke-width="4"/>'
+      + '<text x="320" y="168" fill="#0f172a" font-family="sans-serif" font-size="26" font-weight="700" text-anchor="middle">' + escapeHtml(isCar ? (plateText || 'รถยนต์') : 'ภาพผู้ขับขี่ลงจากรถ') + '</text>'
+      + '<text x="320" y="204" fill="' + accent + '" font-family="sans-serif" font-size="14" font-weight="600" text-anchor="middle">' + escapeHtml(label) + '</text>'
+      + '<text x="20" y="34" fill="#475569" font-family="monospace" font-size="13" font-weight="600">' + escapeHtml(camWithCh(camId) + ' · ' + timeText) + '</text>'
+      + '<text x="620" y="340" fill="#64748b" font-family="sans-serif" font-size="12" text-anchor="end">ภาพตัวอย่างสำหรับพรีวิว UI</text>'
       + '</svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
@@ -205,76 +214,106 @@
   function ensureStyles() {
     if (typeof document === 'undefined' || document.getElementById('soc-cctv-ai-styles')) return;
     var css = [
-      '@keyframes scai-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(6,182,212,0.55); } 50% { box-shadow: 0 0 0 7px rgba(6,182,212,0); } }',
-      '@keyframes scai-scan { 0% { transform: translateY(-100%); } 100% { transform: translateY(420%); } }',
-      '.scai-wrap { display: flex; flex-direction: column; gap: 15px; color: var(--text); font-size: 13px; min-width: 0; }',
-      '.scai-hero { position: relative; overflow: hidden; border-radius: 18px; border: 1px solid rgba(6,182,212,0.38); background: radial-gradient(circle at 85% 15%, rgba(6,182,212,0.22) 0%, transparent 45%), radial-gradient(circle at 12% 90%, rgba(16,185,129,0.16) 0%, transparent 45%), linear-gradient(135deg, #07111a 0%, #0d1926 55%, #09131d 100%); color: #e8f5ff; padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
-      '.scai-hero::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(6,182,212,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(6,182,212,0.07) 1px, transparent 1px); background-size: 28px 28px; pointer-events: none; }',
-      '.scai-hero-top { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 11px; }',
-      '.scai-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }',
-      '.scai-badge-live { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; background: rgba(6,182,212,0.16); border: 1px solid rgba(6,182,212,0.45); color: #67e8f9; }',
-      '.scai-dot { width: 8px; height: 8px; border-radius: 50%; background: #22d3ee; animation: scai-pulse 1.9s infinite; }',
-      '.scai-badge-live.is-demo { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.5); color: #fcd34d; }',
-      '.scai-badge-live.is-demo .scai-dot { background: #fbbf24; }',
-      '.scai-tele { font-family: "IBM Plex Mono", monospace; font-size: 11.5px; color: #94a3b8; display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 5px; }',
-      '.scai-tele b { color: #67e8f9; font-weight: 600; }',
-      '.scai-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }',
+      '@keyframes scai-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(15,138,153,0.45); } 50% { box-shadow: 0 0 0 6px rgba(15,138,153,0); } }',
+      '.scai-wrap { display: flex; flex-direction: column; gap: 14px; color: var(--text); font-size: 13px; min-width: 0; }',
+      '.scai-hero { border-radius: 16px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--card-shadow); padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
+      '.scai-hero-top { display: flex; flex-direction: column; gap: 10px; }',
+      '.scai-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }',
+      '.scai-badge-live { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; font-size: 11.5px; font-weight: 700; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); }',
+      '.scai-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: scai-pulse 1.9s infinite; flex-shrink: 0; }',
+      '.scai-badge-live.is-ok { background: rgba(43,146,112,0.12); border-color: rgba(43,146,112,0.38); color: var(--ok); }',
+      '.scai-badge-live.is-ok .scai-dot { background: var(--ok); }',
+      '.scai-badge-live.is-demo, .scai-badge-live.is-warn { background: rgba(168,128,42,0.12); border-color: rgba(168,128,42,0.4); color: var(--warn); }',
+      '.scai-badge-live.is-demo .scai-dot, .scai-badge-live.is-warn .scai-dot { background: var(--warn); }',
+      '.scai-badge-live.is-err { background: rgba(192,75,56,0.12); border-color: rgba(192,75,56,0.4); color: var(--danger); }',
+      '.scai-badge-live.is-err .scai-dot { background: var(--danger); animation: none; }',
+      '.scai-tele { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; }',
+      '.scai-tele b { color: var(--text); font-weight: 600; }',
+      '.scai-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }',
       '.scai-btn { min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; transition: all 140ms ease; }',
-      '.scai-btn:hover:not(:disabled) { border-color: rgba(6,182,212,0.55); transform: translateY(-1px); }',
-      '.scai-btn:disabled { opacity: 0.55; cursor: not-allowed; }',
-      '.scai-btn.cyber { background: rgba(6,182,212,0.14); border-color: rgba(6,182,212,0.55); color: #0891b2; font-weight: 700; }',
-      '.scai-hero .scai-btn.cyber { background: rgba(6,182,212,0.18); color: #67e8f9; }',
-      '.scai-btn.hero-ghost { background: rgba(15,23,42,0.65); border-color: rgba(148,163,184,0.32); color: #e2e8f0; }',
-      '.scai-btn.ok { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #10b981; font-weight: 600; }',
-      '.scai-btn.warn { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #f59e0b; font-weight: 600; }',
-      '.scai-btn.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.45); color: #ef4444; font-weight: 600; }',
-      '.scai-kpis { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }',
-      '.scai-kpi { border-radius: 13px; border: 1px solid rgba(148,163,184,0.18); background: rgba(15,23,42,0.62); backdrop-filter: blur(8px); padding: 11px 14px; display: flex; flex-direction: column; gap: 3px; }',
-      '.scai-kpi-lbl { font-size: 11.5px; color: #94a3b8; }',
+      '.scai-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }',
+      '.scai-btn:disabled { opacity: 0.5; cursor: not-allowed; }',
+      '.scai-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; }',
+      '.scai-btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: #ffffff; }',
+      '.scai-btn.soft { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }',
+      '.scai-btn.ok { background: rgba(43,146,112,0.12); border-color: rgba(43,146,112,0.4); color: var(--ok); font-weight: 600; }',
+      '.scai-btn.warn { background: rgba(168,128,42,0.12); border-color: rgba(168,128,42,0.42); color: var(--warn); font-weight: 600; }',
+      '.scai-btn.danger { background: rgba(192,75,56,0.1); border-color: rgba(192,75,56,0.4); color: var(--danger); font-weight: 600; }',
+      '.scai-status-bar { padding: 11px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }',
+      '.scai-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }',
+      '.scai-prog-track { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }',
+      '.scai-prog-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width .35s ease; }',
+      '.scai-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }',
+      '.scai-kpi { border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }',
+      '.scai-kpi-lbl { font-size: 12px; color: var(--muted); font-weight: 500; }',
       '.scai-kpi-val { font-family: "IBM Plex Mono", monospace; font-size: 24px; font-weight: 700; line-height: 1.15; }',
-      '.scai-kpi-sub { font-size: 11px; color: #64748b; }',
-      '.scai-panel { border-radius: 16px; border: 1px solid var(--line); background: var(--panel); padding: 15px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }',
+      '.scai-kpi-sub { font-size: 11.5px; color: var(--muted); }',
+      '.scai-panel { border-radius: 16px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--card-shadow); padding: 16px 18px; display: flex; flex-direction: column; gap: 13px; min-width: 0; }',
       '.scai-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }',
+      /* Detail Monitor Screen */
+      '.scai-monitor-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr); gap: 14px; align-items: start; }',
+      '.scai-monitor-box { border-radius: 13px; border: 1px solid var(--line-2); background: var(--panel-2); padding: 11px; display: flex; flex-direction: column; gap: 10px; }',
+      '.scai-monitor-screens { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }',
+      '.scai-screen { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); background: #eef2f6; aspect-ratio: 16 / 9; cursor: zoom-in; }',
+      '.scai-screen img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 180ms ease; }',
+      '.scai-screen:hover img { transform: scale(1.02); }',
+      '.scai-screen-tag { position: absolute; left: 8px; top: 8px; font-family: "IBM Plex Mono", monospace; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 7px; background: rgba(15,23,42,0.78); color: #ffffff; backdrop-filter: blur(4px); }',
+      '.scai-screen-tag.person { background: rgba(15,118,110,0.86); }',
+      '.scai-screen-foot { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; justify-content: space-between; gap: 6px; pointer-events: none; }',
+      '.scai-screen-pill { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,0.92); color: #0f172a; border: 1px solid rgba(15,23,42,0.12); }',
+      '.scai-screen-empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--muted); font-size: 12px; text-align: center; padding: 12px; }',
+      '.scai-inspect { border-radius: 13px; border: 1px solid var(--line); background: var(--panel); padding: 14px; display: flex; flex-direction: column; gap: 12px; }',
+      '.scai-plate-badge { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 9px; border: 2px solid #1e293b; background: #ffffff; color: #0f172a; font-family: "IBM Plex Mono", monospace; font-size: 16px; font-weight: 700; letter-spacing: 0.6px; box-shadow: 0 1px 2px rgba(15,23,42,0.08); }',
+      '.scai-plate-badge.sm { font-size: 13px; padding: 3px 9px; border-width: 1.5px; }',
+      '.scai-plate-prov { font-family: inherit; font-size: 11px; font-weight: 600; color: #475569; border-left: 1px solid #cbd5e1; padding-left: 7px; }',
+      '.scai-conf { font-family: "IBM Plex Mono", monospace; font-size: 11px; padding: 3px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }',
+      '.scai-timeline { display: flex; flex-direction: column; gap: 10px; border-left: 2px solid var(--line-2); margin-left: 7px; padding-left: 14px; }',
+      '.scai-tl-item { position: relative; display: flex; flex-direction: column; gap: 2px; }',
+      '.scai-tl-dot { position: absolute; left: -21px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--accent); }',
+      '.scai-tl-dot.ok { background: var(--ok); box-shadow: 0 0 0 1px var(--ok); }',
+      '.scai-tl-dot.warn { background: var(--warn); box-shadow: 0 0 0 1px var(--warn); }',
+      '.scai-tl-title { font-size: 12px; font-weight: 700; color: var(--text); }',
+      '.scai-tl-sub { font-size: 12px; color: var(--muted); line-height: 1.45; }',
+      /* 18-Camera Matrix */
       '.scai-cam-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }',
-      '.scai-cam-group { border-radius: 12px; border: 1px solid var(--line); background: var(--bg-2); padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }',
-      '.scai-cam-gtitle { font-size: 11.5px; font-weight: 700; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }',
+      '.scai-cam-group { border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }',
+      '.scai-cam-gtitle { font-size: 12px; font-weight: 700; color: var(--text); }',
       '.scai-cam-chips { display: flex; flex-wrap: wrap; gap: 6px; }',
-      '.scai-cam-chip { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 4px 8px; font-family: "IBM Plex Mono", monospace; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 120ms ease; }',
-      '.scai-cam-chip:hover { border-color: rgba(6,182,212,0.6); }',
-      '.scai-cam-chip.active { background: rgba(6,182,212,0.18); border-color: #06b6d4; color: #06b6d4; font-weight: 700; }',
-      '.scai-cam-cnt { font-size: 10px; padding: 0 5px; border-radius: 99px; background: rgba(6,182,212,0.18); color: #06b6d4; font-weight: 700; }',
+      '.scai-cam-chip { border: 1px solid var(--line-2); background: var(--panel); color: var(--text); border-radius: 8px; padding: 4px 8px; font-family: "IBM Plex Mono", monospace; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 120ms ease; }',
+      '.scai-cam-chip:hover { border-color: var(--accent); color: var(--accent); }',
+      '.scai-cam-chip.active { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 700; }',
+      '.scai-cam-chip.active .scai-cam-cnt { background: rgba(255,255,255,0.22); color: #ffffff; }',
+      '.scai-cam-chip.is-selected { border-color: var(--ok); background: rgba(43,146,112,0.08); }',
+      '.scai-cam-chip.is-scanning { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }',
+      '.scai-cam-cnt { font-size: 10px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }',
+      /* Filter & Detailed Table */
       '.scai-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }',
-      '.scai-input { min-height: 35px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-2); color: var(--text); font-size: 12.5px; }',
+      '.scai-input { min-height: 35px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font-size: 12.5px; }',
       '.scai-tabs { display: inline-flex; flex-wrap: wrap; gap: 5px; }',
-      '.scai-tab { min-height: 32px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 500; }',
-      '.scai-tab.active { background: rgba(6,182,212,0.16); border-color: rgba(6,182,212,0.55); color: #06b6d4; font-weight: 700; }',
-      '.scai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 13px; }',
-      '.scai-card { border-radius: 16px; border: 1px solid var(--line); background: var(--bg-2); padding: 13px 14px; display: flex; flex-direction: column; gap: 11px; transition: border-color 150ms ease, box-shadow 150ms ease; }',
-      '.scai-card:hover { border-color: rgba(6,182,212,0.45); box-shadow: 0 6px 22px rgba(6,182,212,0.08); }',
-      '.scai-card.is-alert { border-color: rgba(245,158,11,0.55); }',
-      '.scai-card.is-verified { border-color: rgba(16,185,129,0.45); }',
-      '.scai-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }',
-      '.scai-plate-badge { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 10px; border: 2px solid #06b6d4; background: linear-gradient(180deg, #0b1724 0%, #102438 100%); color: #f8fafc; font-family: "IBM Plex Mono", monospace; font-size: 15px; font-weight: 700; letter-spacing: 0.8px; }',
-      '.scai-plate-prov { font-family: inherit; font-size: 11px; font-weight: 500; color: #67e8f9; border-left: 1px solid rgba(103,232,249,0.3); padding-left: 7px; }',
-      '.scai-conf { font-family: "IBM Plex Mono", monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 99px; background: rgba(6,182,212,0.14); color: #06b6d4; font-weight: 700; }',
-      '.scai-status { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); }',
-      '.scai-status.staff { background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.4); color: #10b981; }',
-      '.scai-status.unknown { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.45); color: #f59e0b; }',
-      '.scai-frames { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }',
-      '.scai-frame { position: relative; border-radius: 11px; overflow: hidden; border: 1px solid var(--line-2); background: #07111a; aspect-ratio: 16 / 9; cursor: zoom-in; }',
-      '.scai-frame img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 200ms ease; }',
-      '.scai-frame:hover img { transform: scale(1.03); }',
-      '.scai-frame-tag { position: absolute; left: 7px; top: 7px; font-family: "IBM Plex Mono", monospace; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: rgba(7,17,26,0.82); color: #67e8f9; border: 1px solid rgba(6,182,212,0.45); }',
-      '.scai-frame-tag.person { color: #6ee7b7; border-color: rgba(16,185,129,0.45); }',
-      '.scai-frame-empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #64748b; font-size: 11.5px; text-align: center; padding: 8px; }',
-      '.scai-meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--muted); }',
-      '.scai-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }',
-      '.scai-drawer { border-radius: 14px; border: 1px solid rgba(6,182,212,0.35); background: var(--bg-2); padding: 14px; display: flex; flex-direction: column; gap: 10px; }',
-      '.scai-code { margin: 0; padding: 11px 12px; border-radius: 10px; background: #07111a; color: #e2f3ff; border: 1px solid rgba(6,182,212,0.25); font-family: "IBM Plex Mono", monospace; font-size: 11.5px; line-height: 1.5; overflow-x: auto; }',
-      '.scai-empty { border: 1px dashed rgba(6,182,212,0.35); border-radius: 16px; padding: 34px 18px; text-align: center; background: var(--bg-2); display: flex; flex-direction: column; align-items: center; gap: 9px; }',
-      '.scai-modal-bg { position: fixed; inset: 0; z-index: 9999; background: rgba(3,8,14,0.86); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 18px; }',
-      '.scai-modal { width: min(1040px, 100%); max-height: 92vh; overflow: auto; border-radius: 18px; border: 1px solid rgba(6,182,212,0.45); background: #0b141f; color: #e8f5ff; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }',
-      '@media (max-width: 620px) { .scai-frames { grid-template-columns: 1fr; } }'
+      '.scai-tab { min-height: 32px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--panel); color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 500; }',
+      '.scai-tab.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }',
+      '.scai-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }',
+      '.scai-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }',
+      '.scai-table th { text-align: left; padding: 10px 12px; background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 11.5px; border-bottom: 1px solid var(--line); white-space: nowrap; }',
+      '.scai-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }',
+      '.scai-table tr:last-child td { border-bottom: none; }',
+      '.scai-table tbody tr { cursor: pointer; transition: background 120ms ease; }',
+      '.scai-table tbody tr:hover { background: var(--panel-2); }',
+      '.scai-table tbody tr.is-active { background: var(--accent-soft); }',
+      '.scai-thumbs { display: inline-flex; gap: 5px; }',
+      '.scai-thumb { width: 58px; height: 34px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line-2); background: var(--panel-2); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }',
+      '.scai-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }',
+      '.scai-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }',
+      '.scai-status.staff { background: rgba(43,146,112,0.12); border-color: rgba(43,146,112,0.35); color: var(--ok); }',
+      '.scai-status.unknown { background: rgba(168,128,42,0.12); border-color: rgba(168,128,42,0.38); color: var(--warn); }',
+      '.scai-status.alert { background: rgba(192,75,56,0.12); border-color: rgba(192,75,56,0.38); color: var(--danger); }',
+      '.scai-drawer { border-radius: 14px; border: 1px solid var(--accent-line); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--card-shadow); }',
+      '.scai-code { margin: 0; padding: 11px 12px; border-radius: 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2); font-family: "IBM Plex Mono", monospace; font-size: 11.5px; line-height: 1.5; overflow-x: auto; }',
+      '.scai-empty { border: 1px dashed var(--line-2); border-radius: 12px; padding: 28px 18px; text-align: center; background: var(--panel-2); display: flex; flex-direction: column; align-items: center; gap: 8px; }',
+      '.scai-modal-bg { position: fixed; inset: 0; z-index: 9999; background: rgba(15,23,42,0.58); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px; }',
+      '.scai-modal { width: min(1040px, 100%); max-height: 92vh; overflow: auto; border-radius: 16px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); box-shadow: 0 20px 50px rgba(15,23,42,0.22); padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
+      '@media (max-width: 920px) { .scai-monitor-grid { grid-template-columns: 1fr; } }',
+      '@media (max-width: 620px) { .scai-monitor-screens { grid-template-columns: 1fr; } }'
     ].join('\n');
     var st = document.createElement('style');
     st.id = 'soc-cctv-ai-styles';
@@ -306,6 +345,7 @@
     try { staffText = localStorage.getItem(STAFF_STORAGE_KEY) || ''; } catch (_) {}
     var editingId = '';
     var editDraft = { plate: '', staffName: '', note: '' };
+    var selectedId = '';
     var lightboxEv = null;
     var destroyed = false;
 
@@ -491,79 +531,85 @@
 
       var html = '<div class="scai-wrap">';
 
+      var selectedEv = visible.filter(function (x) { return x.id === selectedId; })[0] || visible[0] || null;
       var ag = agentStatus;
       var agAgeSec = ag && ag.updatedAt ? Math.max(0, Math.round((Date.now() - Number(ag.updatedAt)) / 1000)) : 999999;
       var agOnline = !!(ag && agAgeSec < 120);
       var agState = ag ? String(ag.state || '') : '';
+      var agBadgeCls = demoMode ? 'is-demo'
+        : agState === 'error' ? 'is-err'
+        : agState === 'done' ? 'is-ok'
+        : agState === 'installing' ? 'is-warn'
+        : agOnline ? '' : 'is-warn';
       var agBadgeText = demoMode
-        ? 'DEMO PREVIEW · ไม่บันทึกข้อมูลจริง'
+        ? 'โหมดพรีวิวตัวอย่าง · ไม่บันทึกข้อมูลจริง'
         : (agOnline
-          ? (agState === 'done' ? 'AGENT READY · สแกนครบแล้ว' : agState === 'error' ? 'AGENT ERROR · ดูข้อความด้านล่าง' : agState === 'installing' ? 'AGENT INSTALLING…' : 'AI AGENT ONLINE · ' + (ag.mode === 'live' ? 'LIVE' : 'PLAYBACK'))
-          : (stats.total > 0 ? 'AI FEED ACTIVE' : 'NVR6 ARMED · STANDBY'));
+          ? (agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'installing' ? 'กำลังติดตั้งระบบบนเครื่องกล้อง…' : 'เครื่องกล้องออนไลน์ · ' + (ag.mode === 'live' ? 'ดูสด 18 กล้อง' : ag.mode === 'test' ? 'ทดสอบ 1 กล้อง' : 'สแกนย้อนหลัง'))
+          : (stats.total > 0 ? 'พร้อมใช้งาน · มีข้อมูลตรวจจับ' : 'รอเครื่องกล้องเชื่อมต่อ'));
 
-      /* 1. Futuristic Tactical Hero Header */
+      /* 1. White Main-Site Command Header + Full Live Agent Status + 4 KPIs */
       html += '<section class="scai-hero">'
         + '<div class="scai-hero-top">'
+        + '<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px;">'
         + '<div style="min-width:0;flex:1;">'
         + '<div class="scai-title-row">'
-        + '<span style="font-size:20px;">🛰️</span>'
-        + '<b style="font-size:17px;letter-spacing:-0.2px;">SOC AI Vision · ระบบตรวจจับทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
-        + '<span class="scai-badge-live ' + (demoMode ? 'is-demo' : '') + '"><span class="scai-dot"></span><span>'
-        + escapeHtml(agBadgeText)
-        + '</span></span>'
+        + '<span style="font-size:19px;">📹</span>'
+        + '<b style="font-size:16.5px;letter-spacing:-0.2px;color:var(--text);">ระบบตรวจจับ CCTV อัจฉริยะ · ทะเบียนรถ &amp; จังหวะลงจากรถ</b>'
+        + '<span class="scai-badge-live ' + agBadgeCls + '"><span class="scai-dot"></span><span>' + escapeHtml(agBadgeText) + '</span></span>'
         + '</div>'
-        + '<div class="scai-tele">'
-        + '<span>NVR: <b>' + NVR_IP + '</b></span>'
-        + '<span>CAMERAS: <b>18 CHANNELS</b> (3 ป้าย · 4 ผสม · 11 จอด)</span>'
-        + '<span>ENGINE: <b>LOCAL RTSP + YOLO (0 TOKEN)</b></span>'
-        + '<span>WHITELIST: <b>' + staffList.length + ' ทะเบียน</b></span>'
+        + '<div class="scai-tele" style="margin-top:5px;">'
+        + '<span>เครื่องบันทึก: <b>NVR6 (' + NVR_IP + ')</b></span>'
+        + '<span>กล้องทั้งหมด: <b>18 ตัว</b> (เก็บป้าย 3 · ผสม 4 · ลานจอด 11)</span>'
+        + '<span>ทะเบียนเจ้าหน้าที่: <b>' + staffList.length + ' คัน</b></span>'
         + '</div></div>'
         + '<div class="scai-actions">'
-        + '<button type="button" class="scai-btn cyber" data-scai="toggle-demo">' + (demoMode ? '✕ ปิดพรีวิวตัวอย่าง' : '🧪 พรีวิวตัวอย่าง UI') + '</button>'
-        + '<button type="button" class="scai-btn hero-ghost" data-scai="import-local">📥 นำเข้าภาพ captures</button>'
-        + '<button type="button" class="scai-btn hero-ghost" data-scai="toggle-staff">🪪 ลิสต์ทะเบียนเจ้าหน้าที่ (' + staffList.length + ')</button>'
-        + '<button type="button" class="scai-btn hero-ghost" data-scai="toggle-agent">⚙️ เชื่อมต่อ Python</button>'
-        + '<button type="button" class="scai-btn hero-ghost" data-scai="export-excel" ' + (!visible.length ? 'disabled' : '') + '>📊 Excel</button>'
-        + '<button type="button" class="scai-btn hero-ghost" data-scai="refresh" ' + (loading ? 'disabled' : '') + '>↻ รีเฟรช</button>'
-        + '</div></div>';
+        + '<button type="button" class="scai-btn ' + (demoMode ? 'warn' : 'primary') + '" data-scai="toggle-demo">' + (demoMode ? '✕ ปิดพรีวิวตัวอย่าง' : '🧪 พรีวิวตัวอย่างหน้าจอ') + '</button>'
+        + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้าภาพ captures</button>'
+        + '<button type="button" class="scai-btn" data-scai="toggle-staff">🪪 ทะเบียนเจ้าหน้าที่ (' + staffList.length + ')</button>'
+        + '<button type="button" class="scai-btn" data-scai="toggle-agent">⚙️ วิธีเชื่อมเครื่องกล้อง</button>'
+        + '<button type="button" class="scai-btn" data-scai="export-excel" ' + (!visible.length ? 'disabled' : '') + '>📊 Excel</button>'
+        + '<button type="button" class="scai-btn soft" data-scai="refresh" ' + (loading ? 'disabled' : '') + '>↻ รีเฟรช</button>'
+        + '</div></div></div>';
 
-      /* Live Agent Telemetry Strip (always visible when not in demo mode) */
+      /* Full Live Agent Status Bar (clean light surface) */
       if (!demoMode) {
-        var agDotColor = !ag ? '#64748b' : agState === 'error' ? '#f87171' : agState === 'done' ? '#34d399' : agOnline ? '#22d3ee' : '#f59e0b';
+        var agDotColor = !ag ? '#94a3b8' : agState === 'error' ? 'var(--danger)' : agState === 'done' ? 'var(--ok)' : agOnline ? 'var(--accent)' : 'var(--warn)';
         var agTotal = ag && ag.totalCams ? ag.totalCams : 18;
         var agDone = ag ? Math.min(agTotal, Number(ag.doneCams) || 0) : 0;
         var agPct = agTotal > 0 ? Math.round((agDone / agTotal) * 100) : 0;
-        var agModeLabel = !ag ? 'รอเชื่อมต่อจากเครื่อง CCTV (กดเปิด START_SOC_AI)'
-          : (ag.mode === 'live' ? 'โหมดดูสด 18 กล้อง' : 'โหมดย้อนหลัง ' + (ag.date ? formatThaiDate(ag.date) + ' ' : '') + (ag.startTime && ag.endTime ? (ag.startTime + '–' + ag.endTime) : ''));
-        var agTimeAgo = !ag ? '' : (agAgeSec < 60 ? ('อัปเดต ' + agAgeSec + ' วิที่แล้ว') : agAgeSec < 3600 ? ('อัปเดต ' + Math.round(agAgeSec / 60) + ' นาทีที่แล้ว') : ('อัปเดต ' + formatTime(ag.updatedAt)));
-        html += '<div style="margin-top:12px;padding:10px 13px;border-radius:11px;background:rgba(2,12,24,0.58);border:1px solid rgba(56,189,248,0.22);display:flex;flex-direction:column;gap:6px;position:relative;z-index:1;">'
-          + '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">'
+        var agModeLabel = !ag ? 'ยังไม่ได้รับสัญญาณจากเครื่องกล้อง (เปิด START_SOC_AI ที่เครื่องกล้องเพื่อเริ่ม)'
+          : (ag.mode === 'live' ? 'โหมดดูสดเรียลไทม์ 18 กล้อง'
+            : ag.mode === 'test' ? 'โหมดทดสอบเชื่อมต่อ 1 กล้อง'
+            : 'โหมดสแกนย้อนหลัง ' + (ag.date ? formatThaiDate(ag.date) + ' ' : '') + (ag.startTime && ag.endTime ? (ag.startTime + '–' + ag.endTime + ' น.') : ''));
+        var agTimeAgo = !ag ? '—' : (agAgeSec < 60 ? ('อัปเดต ' + agAgeSec + ' วิที่แล้ว') : agAgeSec < 3600 ? ('อัปเดต ' + Math.round(agAgeSec / 60) + ' นาทีที่แล้ว') : ('อัปเดตเวลา ' + formatTime(ag.updatedAt) + ' น.'));
+        html += '<div class="scai-status-bar">'
+          + '<div class="scai-status-row">'
           + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-          + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:' + agDotColor + ';"><span style="width:8px;height:8px;border-radius:999px;background:' + agDotColor + ';box-shadow:0 0 8px ' + agDotColor + ';"></span>'
-          + escapeHtml(!ag ? 'เครื่องกล้องยังไม่ส่งสถานะ' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agOnline ? 'เครื่องกล้องกำลังทำงาน' : 'เครื่องกล้องหยุดส่งสัญญาณ') + '</span>'
-          + '<span style="color:#cbd5e1;">· ' + escapeHtml(agModeLabel) + '</span>'
-          + (ag && ag.currentCam ? '<span style="font-family:\'IBM Plex Mono\',monospace;color:#67e8f9;font-size:11.5px;">[' + escapeHtml(ag.currentCam) + ']</span>' : '')
+          + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:' + agDotColor + ';"><span style="width:9px;height:9px;border-radius:99px;background:' + agDotColor + ';"></span>'
+          + escapeHtml(!ag ? 'สถานะเครื่องกล้อง: รอเชื่อมต่อ' : agState === 'error' ? 'สถานะเครื่องกล้อง: แจ้งข้อผิดพลาด' : agState === 'done' ? 'สถานะเครื่องกล้อง: สแกนเสร็จสิ้น' : agState === 'installing' ? 'สถานะเครื่องกล้อง: กำลังติดตั้งไลบรารี' : agOnline ? 'สถานะเครื่องกล้อง: กำลังทำงาน' : 'สถานะเครื่องกล้อง: หยุดส่งสัญญาณ') + '</span>'
+          + '<span style="color:var(--muted);">· ' + escapeHtml(agModeLabel) + '</span>'
+          + (ag && ag.currentCam ? '<span style="font-family:\'IBM Plex Mono\',monospace;font-weight:700;color:var(--accent);background:var(--panel);border:1px solid var(--line-2);padding:1px 7px;border-radius:6px;font-size:11.5px;">กล้องล่าสุด: ' + escapeHtml(ag.currentCam) + '</span>' : '')
           + '</div>'
-          + '<div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:#94a3b8;font-family:\'IBM Plex Mono\',monospace;">'
+          + '<div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);font-family:\'IBM Plex Mono\',monospace;">'
           + (ag && ag.device ? '<span>' + escapeHtml(ag.device) + '</span>' : '')
-          + (ag && ag.host ? '<span>PC:' + escapeHtml(ag.host) + '</span>' : '')
-          + (ag ? '<span>' + agDone + '/' + agTotal + ' กล้อง</span>' : '')
-          + (agTimeAgo ? '<span>' + escapeHtml(agTimeAgo) + '</span>' : '')
+          + (ag && ag.host ? '<span>PC: ' + escapeHtml(ag.host) + '</span>' : '')
+          + (ag ? '<span><b style="color:var(--text);">' + agDone + '/' + agTotal + '</b> กล้อง (' + agPct + '%)</span>' : '')
+          + '<span>' + escapeHtml(agTimeAgo) + '</span>'
           + '</div></div>'
-          + (ag ? '<div style="height:4px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + agPct + '%;background:linear-gradient(90deg,#06b6d4,#10b981);transition:width .35s;"></div></div>' : '')
-          + (ag && ag.message ? '<div style="font-size:11.5px;color:' + (agState === 'error' ? '#fca5a5' : '#bae6fd') + ';font-family:\'IBM Plex Mono\',monospace;word-break:break-word;">' + escapeHtml(ag.message) + '</div>' : '')
+          + (ag ? '<div class="scai-prog-track"><div class="scai-prog-fill" style="width:' + agPct + '%;"></div></div>' : '')
+          + (ag && ag.message ? '<div style="font-size:12px;color:' + (agState === 'error' ? 'var(--danger)' : 'var(--text)') + ';font-family:\'IBM Plex Mono\',monospace;word-break:break-word;">▸ ' + escapeHtml(ag.message) + '</div>' : '')
           + '</div>';
       }
 
       html += '<div class="scai-kpis">'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรวจจับทั้งหมด</span><span class="scai-kpi-val" style="color:#38bdf8;">' + stats.total + '</span><span class="scai-kpi-sub">ยืนยันแล้ว ' + stats.verified + ' · แจ้งตรวจ ' + stats.alert + '</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรงทะเบียนเจ้าหน้าที่</span><span class="scai-kpi-val" style="color:#34d399;">' + stats.staff + '</span><span class="scai-kpi-sub">จับคู่อัตโนมัติจากลิสต์ทะเบียน</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">รถภายนอก / รอตรวจสอบ</span><span class="scai-kpi-val" style="color:#fbbf24;">' + stats.unknown + '</span><span class="scai-kpi-sub">ยังไม่พบชื่อในทะเบียนเจ้าหน้าที่</span></div>'
-        + '<div class="scai-kpi"><span class="scai-kpi-lbl">หลักฐานครบ 2 ช็อต</span><span class="scai-kpi-val" style="color:#67e8f9;">' + stats.dual + '</span><span class="scai-kpi-sub">มีทั้งภาพป้ายทะเบียน + คนลงจากรถ</span></div>'
+        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรวจจับทั้งหมด</span><span class="scai-kpi-val" style="color:var(--accent);">' + stats.total + '</span><span class="scai-kpi-sub">ยืนยันแล้ว ' + stats.verified + ' · แจ้งตรวจ ' + stats.alert + '</span></div>'
+        + '<div class="scai-kpi"><span class="scai-kpi-lbl">ตรงทะเบียนเจ้าหน้าที่</span><span class="scai-kpi-val" style="color:var(--ok);">' + stats.staff + '</span><span class="scai-kpi-sub">จับคู่อัตโนมัติจากรายชื่อเจ้าหน้าที่</span></div>'
+        + '<div class="scai-kpi"><span class="scai-kpi-lbl">รถภายนอก / รอตรวจ</span><span class="scai-kpi-val" style="color:var(--warn);">' + stats.unknown + '</span><span class="scai-kpi-sub">ยังไม่พบชื่อในรายชื่อเจ้าหน้าที่</span></div>'
+        + '<div class="scai-kpi"><span class="scai-kpi-lbl">หลักฐานครบ 2 ช็อต</span><span class="scai-kpi-val" style="color:#0284c7;">' + stats.dual + '</span><span class="scai-kpi-sub">มีทั้งภาพป้ายทะเบียน + คนลงจากรถ</span></div>'
         + '</div></section>';
 
       if (apiError && !demoMode) {
-        html += '<div style="padding:9px 13px;border-radius:11px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.1);color:var(--warn);font-size:12.5px;">⚠️ ' + escapeHtml(apiError) + '</div>';
+        html += '<div style="padding:10px 14px;border-radius:11px;border:1px solid rgba(168,128,42,0.4);background:rgba(168,128,42,0.1);color:var(--warn);font-size:12.5px;">⚠️ ' + escapeHtml(apiError) + '</div>';
       }
 
       /* Optional Staff Whitelist Drawer */
@@ -571,9 +617,9 @@
         html += '<section class="scai-drawer">'
           + '<div class="scai-panel-head">'
           + '<b>🪪 รายชื่อทะเบียนรถเจ้าหน้าที่ (จับคู่อัตโนมัติเมื่อ AI ส่งภาพเข้า)</b>'
-          + '<button type="button" class="scai-btn" data-scai="toggle-staff" style="min-height:28px;padding:0 9px;">ปิด</button>'
+          + '<button type="button" class="scai-btn" data-scai="toggle-staff" style="min-height:28px;padding:0 10px;">ปิด</button>'
           + '</div>'
-          + '<div style="font-size:12px;color:var(--muted);">พิมพ์บรรทัดละ 1 คัน รูปแบบ: <code>ทะเบียน, ชื่อเจ้าหน้าที่, แผนก</code> (เก็บในเครื่องนี้ทันที)</div>'
+          + '<div style="font-size:12px;color:var(--muted);">พิมพ์บรรทัดละ 1 คัน รูปแบบ: <code>ทะเบียน, ชื่อเจ้าหน้าที่, แผนก</code> (บันทึกในเครื่องนี้ทันที)</div>'
           + '<textarea data-scai="staff-textarea" rows="5" class="scai-input" style="padding:9px 11px;height:auto;font-family:\'IBM Plex Mono\',monospace;resize:vertical;" placeholder="ฉจ 8794, คุณสมชาย ใจดี, วิศวกรรม&#10;กข 1234, พญ.วิภา, OPD">' + escapeHtml(staffText) + '</textarea>'
           + '</section>';
       }
@@ -583,38 +629,128 @@
         var fullApiUrl = (typeof window !== 'undefined' && window.location && window.location.origin ? window.location.origin : 'https://security-ptw-dashboard.vercel.app') + apiBase;
         html += '<section class="scai-drawer">'
           + '<div class="scai-panel-head">'
-          + '<b>⚙️ เชื่อมต่อสคริปต์ Python RTSP (NVR6: ' + NVR_IP + ') เข้าหน้านี้</b>'
+          + '<b>⚙️ วิธีเชื่อมต่อเครื่องคอมกล้อง NVR6 (' + NVR_IP + ') เข้าหน้านี้</b>'
           + '<div style="display:flex;gap:6px;">'
-          + '<button type="button" class="scai-btn cyber" data-scai="copy-agent">📋 คัดลอกโค้ดส่งข้อมูล</button>'
-          + '<button type="button" class="scai-btn" data-scai="toggle-agent" style="min-height:28px;padding:0 9px;">ปิด</button>'
+          + '<button type="button" class="scai-btn soft" data-scai="copy-agent">📋 คัดลอกโค้ดส่งข้อมูล</button>'
+          + '<button type="button" class="scai-btn" data-scai="toggle-agent" style="min-height:28px;padding:0 10px;">ปิด</button>'
           + '</div></div>'
-          + '<div style="font-size:12px;color:var(--muted);">รัน YOLO + OCR ออฟไลน์บนคอมกล้อง (<b>0 โทเค้น</b>) แล้วเรียกฟังก์ชันด้านล่างเพื่อส่งภาพรถ + จังหวะคนลงจากรถขึ้นมาแสดงแบบเรียลไทม์บนหน้านี้</div>'
+          + '<div style="font-size:12px;color:var(--muted);">รันแอป <b>START_SOC_AI</b> บนเครื่องกล้อง (<b>0 โทเค้น</b>) ภาพหลักฐานและสถานะจะส่งขึ้นมาแสดงที่จอมอนิเตอร์ด้านล่างอัตโนมัติทุก 12 วินาที</div>'
           + '<pre class="scai-code">' + escapeHtml(buildAgentSnippet(fullApiUrl)) + '</pre>'
           + '</section>';
       }
 
-      /* 2. 18-Camera Tactical Matrix */
+      /* 2. Dedicated Detail Monitor Screen + Detection Timeline */
+      html += '<section class="scai-panel scai-monitor-anchor">'
+        + '<div class="scai-panel-head">'
+        + '<div><b style="font-size:14.5px;color:var(--text);">📺 จอมอนิเตอร์ตรวจละเอียด</b>'
+        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">แสดงภาพหลักฐานคู่ พร้อมจุดกล้อง เวลาที่พบ และเส้นทางตรวจสอบละเอียด</span></div>'
+        + (selectedEv ? ('<button type="button" class="scai-btn soft" data-scai="zoom-ev" data-id="' + escapeHtml(selectedEv.id) + '" style="min-height:30px;padding:0 11px;">🔍 ขยายเต็มจอ</button>') : '')
+        + '</div>';
+
+      if (selectedEv) {
+        var isEdSel = editingId === selectedEv.id;
+        var selTime = formatTime(selectedEv.capturedAt) + ' น.';
+        var selDate = formatThaiDate(selectedEv.date);
+        html += '<div class="scai-monitor-grid">'
+          + '<div class="scai-monitor-box">'
+          + '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted);">'
+          + '<span><b style="color:var(--text);">🕒 เวลาที่ตรวจพบ: ' + escapeHtml(selTime) + '</b> · วันที่ ' + escapeHtml(selDate) + '</span>'
+          + '<span>📍 <b style="color:var(--text);">' + escapeHtml(selectedEv.zone || 'ไม่ระบุโซน') + '</b></span>'
+          + '</div>'
+          + '<div class="scai-monitor-screens">'
+          + '<div class="scai-screen" data-scai="zoom-ev" data-id="' + escapeHtml(selectedEv.id) + '">'
+          + '<span class="scai-screen-tag">จอ ① ป้ายทะเบียน · ' + escapeHtml(camWithCh(selectedEv.entryCam)) + '</span>'
+          + (selectedEv.carImg ? ('<img src="' + escapeHtml(selectedEv.carImg) + '" alt="ภาพรถและป้ายทะเบียน">') : '<div class="scai-screen-empty"><span style="font-size:22px;">🚗</span><span>ยังไม่มีภาพป้ายทะเบียน</span></div>')
+          + '<div class="scai-screen-foot"><span class="scai-screen-pill">🕒 ' + escapeHtml(selTime) + '</span><span class="scai-screen-pill">คลิกเพื่อขยาย</span></div>'
+          + '</div>'
+          + '<div class="scai-screen" data-scai="zoom-ev" data-id="' + escapeHtml(selectedEv.id) + '">'
+          + '<span class="scai-screen-tag person">จอ ② คนลงจากรถ · ' + escapeHtml(camWithCh(selectedEv.parkCam)) + '</span>'
+          + (selectedEv.personImg ? ('<img src="' + escapeHtml(selectedEv.personImg) + '" alt="จังหวะคนลงจากรถ">') : '<div class="scai-screen-empty"><span style="font-size:22px;">🚶</span><span>รอจับจังหวะคนลงจากรถ</span></div>')
+          + '<div class="scai-screen-foot"><span class="scai-screen-pill">📍 ' + escapeHtml(selectedEv.zone || 'จุดจอด') + '</span><span class="scai-screen-pill">คลิกเพื่อขยาย</span></div>'
+          + '</div></div></div>'
+          + '<div class="scai-inspect">'
+          + '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">'
+          + '<span class="scai-plate-badge"><span>' + escapeHtml(selectedEv.plate || 'ไม่พบป้าย') + '</span>'
+          + (selectedEv.province ? ('<span class="scai-plate-prov">' + escapeHtml(selectedEv.province) + '</span>') : '')
+          + '</span>'
+          + (selectedEv.plateConf ? ('<span class="scai-conf">ความแม่นยำ AI ' + selectedEv.plateConf + '%</span>') : '')
+          + '</div>'
+          + (selectedEv.vehicleType || selectedEv.vehicleColor ? ('<div style="font-size:12px;color:var(--muted);">🚗 ลักษณะรถ: <b style="color:var(--text);">' + escapeHtml([selectedEv.vehicleType, selectedEv.vehicleColor].filter(Boolean).join(' สี')) + '</b></div>') : '')
+          + '<div class="scai-timeline">'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot"></span><span class="scai-tl-title">① จุดจับป้ายทะเบียน</span><span class="scai-tl-sub">กล้อง <b style="color:var(--text);">' + escapeHtml(camWithCh(selectedEv.entryCam)) + '</b> · เวลา <b style="color:var(--text);">' + escapeHtml(selTime) + '</b> (' + escapeHtml(selDate) + ')</span></div>'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot ok"></span><span class="scai-tl-title">② จุดจอดรถ &amp; จังหวะลงจากรถ</span><span class="scai-tl-sub">กล้อง <b style="color:var(--text);">' + escapeHtml(camWithCh(selectedEv.parkCam)) + '</b> · โซน <b style="color:var(--text);">' + escapeHtml(selectedEv.zone || '—') + '</b> · เวลา ' + escapeHtml(selTime) + '</span></div>'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot ' + ((selectedEv.isStaff || selectedEv.staffName) ? 'ok' : 'warn') + '"></span><span class="scai-tl-title">③ ผลเทียบรายชื่อเจ้าหน้าที่</span><span class="scai-tl-sub">'
+          + ((selectedEv.isStaff || selectedEv.staffName) ? ('<b style="color:var(--ok);">✓ ' + escapeHtml(selectedEv.staffName || 'เจ้าหน้าที่') + (selectedEv.staffDept ? (' (' + escapeHtml(selectedEv.staffDept) + ')') : '') + '</b>') : '<b style="color:var(--warn);">⚠️ ยังไม่พบในรายชื่อเจ้าหน้าที่ (รอตรวจสอบ)</b>')
+          + '</span></div></div>';
+
+        if (selectedEv.note && !isEdSel) {
+          html += '<div style="font-size:12px;color:var(--muted);background:var(--panel-2);border-left:3px solid var(--accent);padding:6px 10px;border-radius:0 8px 8px 0;">💬 ' + escapeHtml(selectedEv.note) + '</div>';
+        }
+
+        if (isEdSel) {
+          html += '<div style="display:flex;flex-direction:column;gap:7px;padding:10px;border-radius:10px;border:1px solid var(--accent-line);background:var(--panel-2);">'
+            + '<input type="text" data-scai="edit-plate" class="scai-input" value="' + escapeHtml(editDraft.plate) + '" placeholder="เลขทะเบียนรถ">'
+            + '<input type="text" data-scai="edit-staff" class="scai-input" value="' + escapeHtml(editDraft.staffName) + '" placeholder="ชื่อเจ้าหน้าที่ (ถ้ามี)">'
+            + '<input type="text" data-scai="edit-note" class="scai-input" value="' + escapeHtml(editDraft.note) + '" placeholder="หมายเหตุเพิ่มเติม…">'
+            + '<div style="display:flex;gap:6px;justify-content:flex-end;">'
+            + '<button type="button" class="scai-btn primary" data-scai="save-edit" data-id="' + escapeHtml(selectedEv.id) + '">บันทึก</button>'
+            + '<button type="button" class="scai-btn" data-scai="cancel-edit">ยกเลิก</button>'
+            + '</div></div>';
+        } else {
+          html += '<div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--line);">'
+            + '<button type="button" class="scai-btn ' + (selectedEv.status === 'verified' ? 'ok' : '') + '" data-scai="set-status" data-id="' + escapeHtml(selectedEv.id) + '" data-status="verified" style="min-height:31px;padding:0 10px;">✓ ยืนยันถูกต้อง</button>'
+            + '<button type="button" class="scai-btn ' + (selectedEv.status === 'alert' ? 'warn' : '') + '" data-scai="set-status" data-id="' + escapeHtml(selectedEv.id) + '" data-status="alert" style="min-height:31px;padding:0 10px;">⚑ แจ้งตรวจ</button>'
+            + '<button type="button" class="scai-btn" data-scai="open-edit" data-id="' + escapeHtml(selectedEv.id) + '" style="min-height:31px;padding:0 10px;">✎ แก้ไข</button>'
+            + (isAdmin && !demoMode ? ('<button type="button" class="scai-btn danger" data-scai="del-ev" data-id="' + escapeHtml(selectedEv.id) + '" style="min-height:31px;padding:0 10px;margin-left:auto;">ลบ</button>') : '')
+            + '</div>';
+        }
+        html += '</div></div>';
+      } else {
+        html += '<div class="scai-monitor-grid">'
+          + '<div class="scai-monitor-box">'
+          + '<div class="scai-monitor-screens">'
+          + '<div class="scai-screen" style="cursor:default;"><div class="scai-screen-empty"><span style="font-size:26px;">🚗</span><b>จอ ① รอรับภาพป้ายทะเบียน</b><span>กล้อง D1 · D10 · D11 · D16 · D27 · D30 · D31</span></div></div>'
+          + '<div class="scai-screen" style="cursor:default;"><div class="scai-screen-empty"><span style="font-size:26px;">🚶</span><b>จอ ② รอรับภาพจังหวะคนลงจากรถ</b><span>กล้องลานจอดโซน 1 · โซน 2 · โซน 5</span></div></div>'
+          + '</div></div>'
+          + '<div class="scai-inspect">'
+          + '<b style="font-size:13.5px;color:var(--text);">พร้อมแสดงผลตรวจละเอียดทันทีที่เครื่องกล้องส่งภาพเข้า</b>'
+          + '<div class="scai-timeline">'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot"></span><span class="scai-tl-title">1. เปิดแอป START_SOC_AI ที่เครื่องกล้อง</span><span class="scai-tl-sub">กดปุ่มทดสอบ 1 กล้อง หรือสแกนย้อนหลัง 06:00–08:00</span></div>'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot ok"></span><span class="scai-tl-title">2. ดูสถานะและภาพเด้งเข้าจอนี้สดๆ</span><span class="scai-tl-sub">ระบบรีเฟรชอัตโนมัติทุก 12 วินาที พร้อมบอกจุดกล้องและเวลาเป๊ะ</span></div>'
+          + '<div class="scai-tl-item"><span class="scai-tl-dot warn"></span><span class="scai-tl-title">3. ทดลองดูหน้าตาจอก่อนได้ทันที</span><span class="scai-tl-sub">กดปุ่มด้านล่างเพื่อพรีวิวตัวอย่างโดยไม่กระทบข้อมูลจริง</span></div>'
+          + '</div>'
+          + '<div style="display:flex;flex-wrap:wrap;gap:7px;">'
+          + '<button type="button" class="scai-btn primary" data-scai="toggle-demo">🧪 ลองเปิดพรีวิวตัวอย่างหน้าจอ</button>'
+          + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้าภาพ captures</button>'
+          + '</div></div></div>';
+      }
+      html += '</section>';
+
+      /* 3. 18-Camera Visual Map */
       html += '<section class="scai-panel">'
         + '<div class="scai-panel-head">'
-        + '<div><b style="font-size:14px;">📡 ผังกล้อง 18 ตัว · NVR6 (' + NVR_IP + ')</b>'
-        + '<span style="font-size:11.5px;color:var(--muted);margin-left:8px;">คลิกที่ชื่อกล้องเพื่อกรองดูเฉพาะภาพที่ AI จับได้จากกล้องนั้น</span></div>'
-        + (activeCam ? ('<button type="button" class="scai-btn cyber" data-scai="clear-cam" style="min-height:28px;padding:0 10px;font-size:11.5px;">✕ ล้างตัวกรองกล้อง (' + escapeHtml(activeCam) + ')</button>') : '')
+        + '<div><b style="font-size:14px;color:var(--text);">📡 ผังกล้องทั้ง 18 ตัว · NVR6 (' + NVR_IP + ')</b>'
+        + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">คลิกชื่อกล้องเพื่อกรองดูเฉพาะภาพที่พบจากจุดนั้น</span></div>'
+        + (activeCam ? ('<button type="button" class="scai-btn soft" data-scai="clear-cam" style="min-height:28px;padding:0 10px;font-size:11.5px;">✕ ล้างตัวกรองกล้อง (' + escapeHtml(camWithCh(activeCam)) + ')</button>') : '')
         + '</div>'
         + '<div class="scai-cam-groups">';
 
+      var scanCamStr = ag && agOnline && ag.currentCam ? String(ag.currentCam) : '';
       [
-        { key: 'plate',  title: '🎯 เก็บป้ายทะเบียน (3 ตัว)',       list: camByRole.plate },
-        { key: 'hybrid', title: '⚡ ผสม ป้าย + จุดจอด (4 ตัว)',      list: camByRole.hybrid },
-        { key: 'park',   title: '🅿️ ลานจอด & คนลงจากรถ (11 ตัว)',   list: camByRole.park }
+        { key: 'plate',  title: '🎯 จุดจับป้ายทะเบียน (3 ตัว)',       list: camByRole.plate },
+        { key: 'hybrid', title: '⚡ ผสม ป้าย + จุดจอด (4 ตัว)',       list: camByRole.hybrid },
+        { key: 'park',   title: '🅿️ ลานจอด & คนลงจากรถ (11 ตัว)',    list: camByRole.park }
       ].forEach(function (grp) {
         html += '<div class="scai-cam-group">'
-          + '<div class="scai-cam-gtitle"><span>' + grp.title + '</span></div>'
+          + '<div class="scai-cam-gtitle">' + grp.title + '</div>'
           + '<div class="scai-cam-chips">';
         grp.list.forEach(function (c) {
           var cnt = stats.byCam[c.id] || 0;
           var isAct = activeCam === c.id;
-          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '" title="ช่อง D' + c.ch + ' · ' + escapeHtml(c.label) + '">'
-            + '<span style="opacity:0.65;">D' + c.ch + '</span><span>' + escapeHtml(c.id) + '</span>'
+          var isSelCam = !!(selectedEv && (selectedEv.entryCam === c.id || selectedEv.parkCam === c.id));
+          var isScan = !!(scanCamStr && scanCamStr.indexOf(c.id) >= 0);
+          html += '<button type="button" class="scai-cam-chip ' + (isAct ? 'active' : '') + (isSelCam ? ' is-selected' : '') + (isScan ? ' is-scanning' : '') + '" data-scai="pick-cam" data-cam="' + escapeHtml(c.id) + '" title="ช่อง D' + c.ch + ' · ' + escapeHtml(c.zone) + ' · ' + escapeHtml(c.label) + '">'
+            + '<span style="opacity:0.7;">D' + c.ch + '</span><span>' + escapeHtml(c.id) + '</span>'
             + (cnt ? ('<span class="scai-cam-cnt">' + cnt + '</span>') : '')
             + '</button>';
         });
@@ -622,10 +758,10 @@
       });
       html += '</div></section>';
 
-      /* 3. Filter Bar + Dual-Photo Evidence Feed */
+      /* 4. Filter Bar + Detailed Detection List Table (Click Row to Inspect on Monitor) */
       html += '<section class="scai-panel">'
         + '<div class="scai-panel-head">'
-        + '<div style="font-weight:700;font-size:14px;">🎞️ รายการตรวจจับและภาพหลักฐานจาก AI <span style="font-weight:400;color:var(--muted);font-size:12px;">(' + visible.length + ' รายการ)</span></div>'
+        + '<div style="font-weight:700;font-size:14px;color:var(--text);">📋 รายการตรวจจับละเอียด <span style="font-weight:400;color:var(--muted);font-size:12px;">(' + visible.length + ' รายการ · คลิกแถวเพื่อดูบนจอมอนิเตอร์ด้านบน)</span></div>'
         + '<div class="scai-toolbar">'
         + '<input type="text" data-scai="search-input" class="scai-input" value="' + escapeHtml(query) + '" placeholder="🔍 ค้นทะเบียน / ชื่อเจ้าหน้าที่ / กล้อง…" style="width:230px;">'
         + '<input type="date" data-scai="date-input" class="scai-input" value="' + escapeHtml(activeDate) + '" style="width:146px;">'
@@ -645,103 +781,66 @@
         + '</div>';
 
       if (loading && !visible.length) {
-        html += '<div class="scai-empty"><div style="font-size:24px;">📡</div><div>กำลังเชื่อมต่อฟีดข้อมูล AI…</div></div>';
+        html += '<div class="scai-empty"><div style="font-size:22px;">📡</div><div>กำลังโหลดรายการตรวจจับจากระบบ…</div></div>';
       } else if (!visible.length) {
         html += '<div class="scai-empty">'
-          + '<div style="font-size:32px;">🛰️</div>'
-          + '<div style="font-size:14.5px;font-weight:700;color:var(--text);">พร้อมรับภาพตรวจจับจากกล้อง NVR6 ทั้ง 18 ตัวแล้ว</div>'
-          + '<div style="font-size:12.5px;color:var(--muted);max-width:480px;line-height:1.55;">ยังไม่มีรายการตรวจจับในตัวกรองนี้ · เมื่อสคริปต์ Python รันจับรถ+คนลงจากรถ ภาพจะเด้งขึ้นมาแสดงคู่กันที่นี่ทันที หรือกด <b>"🧪 พรีวิวตัวอย่าง UI"</b> เพื่อดูหน้าตาการ์ดหลักฐาน</div>'
-          + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">'
-          + '<button type="button" class="scai-btn cyber" data-scai="toggle-demo">🧪 ดูพรีวิวตัวอย่าง UI</button>'
-          + '<button type="button" class="scai-btn" data-scai="import-local">📥 นำเข้าภาพ captures จากเครื่อง</button>'
-          + '</div></div>';
+          + '<div style="font-size:26px;">📋</div>'
+          + '<div style="font-size:13.5px;font-weight:700;color:var(--text);">ยังไม่มีรายการตรวจจับในตัวกรองนี้</div>'
+          + '<div style="font-size:12px;color:var(--muted);">เมื่อ AI ตรวจพบรถและคนลงจากรถ ตารางนี้จะแสดงเวลา จุดกล้อง ทะเบียน และภาพย่อให้อัตโนมัติ</div>'
+          + '</div>';
       } else {
-        html += '<div class="scai-grid">';
+        html += '<div class="scai-table-wrap"><table class="scai-table"><thead><tr>'
+          + '<th>เวลา / วันที่</th>'
+          + '<th>ทะเบียนรถ</th>'
+          + '<th>จุดที่พบ (กล้อง → โซน)</th>'
+          + '<th>ภาพ 2 ช็อต</th>'
+          + '<th>เจ้าหน้าที่ / แผนก</th>'
+          + '<th>สถานะ</th>'
+          + '<th style="text-align:right;">ตรวจละเอียด</th>'
+          + '</tr></thead><tbody>';
         visible.forEach(function (ev) {
-          var isEditing = editingId === ev.id;
-          var cardCls = ev.status === 'alert' ? 'is-alert' : ev.status === 'verified' ? 'is-verified' : '';
-          html += '<article class="scai-card ' + cardCls + '" data-ev-id="' + escapeHtml(ev.id) + '">'
-            + '<div class="scai-card-head">'
-            + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:7px;">'
-            + '<span class="scai-plate-badge"><span>' + escapeHtml(ev.plate || 'ไม่พบป้าย') + '</span>'
+          var isSelRow = selectedEv && selectedEv.id === ev.id;
+          var stLabel = ev.status === 'verified' ? '✓ ยืนยันแล้ว' : ev.status === 'alert' ? '⚑ แจ้งตรวจ' : 'รอตรวจ';
+          var stCls = ev.status === 'verified' ? 'staff' : ev.status === 'alert' ? 'alert' : 'unknown';
+          html += '<tr class="' + (isSelRow ? 'is-active' : '') + '" data-scai="select-ev" data-id="' + escapeHtml(ev.id) + '">'
+            + '<td style="white-space:nowrap;"><div style="font-weight:700;font-family:\'IBM Plex Mono\',monospace;color:var(--text);">' + escapeHtml(formatTime(ev.capturedAt)) + ' น.</div><div style="font-size:11px;color:var(--muted);">' + escapeHtml(formatThaiDate(ev.date)) + '</div></td>'
+            + '<td><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="scai-plate-badge sm"><span>' + escapeHtml(ev.plate || 'ไม่พบป้าย') + '</span>'
             + (ev.province ? ('<span class="scai-plate-prov">' + escapeHtml(ev.province) + '</span>') : '')
-            + '</span>'
-            + (ev.plateConf ? ('<span class="scai-conf">AI ' + ev.plateConf + '%</span>') : '')
-            + '</div>'
-            + '<span class="scai-status ' + ((ev.isStaff || ev.staffName) ? 'staff' : 'unknown') + '">'
-            + ((ev.isStaff || ev.staffName) ? ('🪪 ' + escapeHtml(ev.staffName || 'เจ้าหน้าที่') + (ev.staffDept ? (' · ' + escapeHtml(ev.staffDept)) : '')) : '⚠️ รถนอก / ยังไม่ระบุชื่อ')
-            + '</span></div>';
-
-          html += '<div class="scai-meta-line">'
-            + '<span>🕒 <b style="color:var(--text);">' + escapeHtml(formatTime(ev.capturedAt)) + '</b> · ' + escapeHtml(formatThaiDate(ev.date)) + '</span>'
-            + '<span>📹 ' + escapeHtml(ev.entryCam || '—') + (ev.parkCam && ev.parkCam !== ev.entryCam ? (' → ' + escapeHtml(ev.parkCam)) : '') + '</span>'
-            + (ev.zone ? ('<span>📍 ' + escapeHtml(ev.zone) + '</span>') : '')
-            + (ev.vehicleColor || ev.vehicleType ? ('<span>🚗 ' + escapeHtml([ev.vehicleType, ev.vehicleColor].filter(Boolean).join(' สี')) + '</span>') : '')
-            + '</div>';
-
-          /* Dual-Photo HUD Frames */
-          html += '<div class="scai-frames">'
-            + '<div class="scai-frame" data-scai="zoom-ev" data-id="' + escapeHtml(ev.id) + '">'
-            + '<span class="scai-frame-tag">① ป้ายทะเบียน · ' + escapeHtml(ev.entryCam || 'ENTRY') + '</span>'
-            + (ev.carImg ? ('<img src="' + escapeHtml(ev.carImg) + '" alt="ภาพรถและป้ายทะเบียน" loading="lazy">') : '<div class="scai-frame-empty"><span>🚗</span><span>ยังไม่มีภาพป้าย</span></div>')
-            + '</div>'
-            + '<div class="scai-frame" data-scai="zoom-ev" data-id="' + escapeHtml(ev.id) + '">'
-            + '<span class="scai-frame-tag person">② ลงจากรถ · ' + escapeHtml(ev.parkCam || 'PARK') + '</span>'
-            + (ev.personImg ? ('<img src="' + escapeHtml(ev.personImg) + '" alt="จังหวะคนลงจากรถ" loading="lazy">') : '<div class="scai-frame-empty"><span>🚶</span><span>รอจับจังหวะลงจากรถ</span></div>')
-            + '</div></div>';
-
-          if (ev.note && !isEditing) {
-            html += '<div style="font-size:12px;color:var(--muted);background:var(--panel);border-left:3px solid #06b6d4;padding:5px 9px;border-radius:0 8px 8px 0;">💬 ' + escapeHtml(ev.note) + '</div>';
-          }
-
-          if (isEditing) {
-            html += '<div style="display:flex;flex-direction:column;gap:7px;padding:9px;border-radius:10px;border:1px solid rgba(6,182,212,0.4);background:var(--panel);">'
-              + '<div style="display:flex;flex-wrap:wrap;gap:6px;">'
-              + '<input type="text" data-scai="edit-plate" class="scai-input" value="' + escapeHtml(editDraft.plate) + '" placeholder="เลขทะเบียน" style="flex:1 1 120px;">'
-              + '<input type="text" data-scai="edit-staff" class="scai-input" value="' + escapeHtml(editDraft.staffName) + '" placeholder="ชื่อเจ้าหน้าที่ (ถ้ามี)" style="flex:1 1 160px;">'
-              + '</div>'
-              + '<input type="text" data-scai="edit-note" class="scai-input" value="' + escapeHtml(editDraft.note) + '" placeholder="หมายเหตุเพิ่มเติม…">'
-              + '<div style="display:flex;gap:6px;justify-content:flex-end;">'
-              + '<button type="button" class="scai-btn ok" data-scai="save-edit" data-id="' + escapeHtml(ev.id) + '">บันทึก</button>'
-              + '<button type="button" class="scai-btn" data-scai="cancel-edit">ยกเลิก</button>'
-              + '</div></div>';
-          } else {
-            html += '<div class="scai-card-foot">'
-              + '<div style="display:flex;flex-wrap:wrap;gap:6px;">'
-              + '<button type="button" class="scai-btn ' + (ev.status === 'verified' ? 'ok' : '') + '" data-scai="set-status" data-id="' + escapeHtml(ev.id) + '" data-status="verified" style="min-height:30px;padding:0 10px;">✓ ยืนยัน</button>'
-              + '<button type="button" class="scai-btn ' + (ev.status === 'alert' ? 'warn' : '') + '" data-scai="set-status" data-id="' + escapeHtml(ev.id) + '" data-status="alert" style="min-height:30px;padding:0 10px;">⚑ แจ้งตรวจ</button>'
-              + '<button type="button" class="scai-btn" data-scai="open-edit" data-id="' + escapeHtml(ev.id) + '" style="min-height:30px;padding:0 10px;">✎ แก้ทะเบียน</button>'
-              + '</div>'
-              + '<div style="display:flex;gap:6px;">'
-              + '<button type="button" class="scai-btn" data-scai="zoom-ev" data-id="' + escapeHtml(ev.id) + '" style="min-height:30px;padding:0 10px;">🔍 ขยายภาพ</button>'
-              + (isAdmin && !demoMode ? ('<button type="button" class="scai-btn danger" data-scai="del-ev" data-id="' + escapeHtml(ev.id) + '" style="min-height:30px;padding:0 9px;">ลบ</button>') : '')
-              + '</div></div>';
-          }
-          html += '</article>';
+            + '</span>' + (ev.plateConf ? ('<span class="scai-conf">' + ev.plateConf + '%</span>') : '') + '</div></td>'
+            + '<td><div style="font-weight:600;color:var(--text);">' + escapeHtml(camWithCh(ev.entryCam)) + (ev.parkCam && ev.parkCam !== ev.entryCam ? (' → ' + escapeHtml(camWithCh(ev.parkCam))) : '') + '</div>'
+            + '<div style="font-size:11.5px;color:var(--muted);">📍 ' + escapeHtml(ev.zone || '—') + (ev.vehicleType || ev.vehicleColor ? (' · ' + escapeHtml([ev.vehicleType, ev.vehicleColor].filter(Boolean).join(' สี'))) : '') + '</div></td>'
+            + '<td><div class="scai-thumbs">'
+            + '<span class="scai-thumb" title="ภาพป้ายทะเบียน">' + (ev.carImg ? ('<img src="' + escapeHtml(ev.carImg) + '" alt="ป้าย" loading="lazy">') : '🚗') + '</span>'
+            + '<span class="scai-thumb" title="ภาพคนลงจากรถ">' + (ev.personImg ? ('<img src="' + escapeHtml(ev.personImg) + '" alt="คน" loading="lazy">') : '🚶') + '</span>'
+            + '</div></td>'
+            + '<td>' + ((ev.isStaff || ev.staffName) ? ('<div style="font-weight:600;color:var(--ok);">🪪 ' + escapeHtml(ev.staffName || 'เจ้าหน้าที่') + '</div>' + (ev.staffDept ? ('<div style="font-size:11px;color:var(--muted);">' + escapeHtml(ev.staffDept) + '</div>') : '')) : '<span style="color:var(--warn);font-weight:600;">⚠️ รถนอก / รอตรวจ</span>') + '</td>'
+            + '<td><span class="scai-status ' + stCls + '">' + stLabel + '</span></td>'
+            + '<td style="text-align:right;white-space:nowrap;"><button type="button" class="scai-btn ' + (isSelRow ? 'primary' : 'soft') + '" data-scai="select-ev-btn" data-id="' + escapeHtml(ev.id) + '" style="min-height:29px;padding:0 10px;font-size:11.5px;">' + (isSelRow ? '📺 กำลังดู' : '📺 ดูจอนี้') + '</button></td>'
+            + '</tr>';
         });
-        html += '</div>';
+        html += '</tbody></table></div>';
       }
       html += '</section>';
 
-      /* Fullscreen Dual-Photo Lightbox Modal */
+      /* Fullscreen Dual-Photo Lightbox Modal (Clean White Theme) */
       if (lightboxEv) {
         html += '<div class="scai-modal-bg" data-scai="close-modal">'
           + '<div class="scai-modal" data-scai="modal-box">'
           + '<div class="scai-panel-head">'
           + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">'
           + '<span class="scai-plate-badge">' + escapeHtml(lightboxEv.plate || 'ไม่พบป้าย') + (lightboxEv.province ? ('<span class="scai-plate-prov">' + escapeHtml(lightboxEv.province) + '</span>') : '') + '</span>'
-          + '<span style="font-size:13px;color:#94a3b8;">' + escapeHtml(formatThaiDate(lightboxEv.date) + ' · ' + formatTime(lightboxEv.capturedAt) + ' · ' + (lightboxEv.staffName || 'ยังไม่ระบุชื่อเจ้าหน้าที่')) + '</span>'
+          + '<span style="font-size:13px;color:var(--muted);">🕒 <b style="color:var(--text);">' + escapeHtml(formatTime(lightboxEv.capturedAt)) + ' น.</b> · ' + escapeHtml(formatThaiDate(lightboxEv.date)) + ' · ' + escapeHtml(lightboxEv.zone || '') + ' · ' + escapeHtml(lightboxEv.staffName || 'ยังไม่ระบุชื่อเจ้าหน้าที่') + '</span>'
           + '</div>'
-          + '<button type="button" class="scai-btn hero-ghost" data-scai="close-modal">✕ ปิด</button>'
+          + '<button type="button" class="scai-btn" data-scai="close-modal">✕ ปิด</button>'
           + '</div>'
           + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">'
-          + '<div style="display:flex;flex-direction:column;gap:6px;"><b style="color:#67e8f9;font-size:12.5px;">① ภาพรถ &amp; ป้ายทะเบียน (' + escapeHtml(lightboxEv.entryCam || '—') + ')</b>'
-          + (lightboxEv.carImg ? ('<img src="' + escapeHtml(lightboxEv.carImg) + '" style="width:100%;border-radius:12px;border:1px solid rgba(6,182,212,0.4);">') : '<div class="scai-empty">ไม่มีภาพ</div>')
+          + '<div style="display:flex;flex-direction:column;gap:6px;"><b style="color:var(--accent);font-size:12.5px;">① ภาพรถ &amp; ป้ายทะเบียน (' + escapeHtml(camWithCh(lightboxEv.entryCam)) + ')</b>'
+          + (lightboxEv.carImg ? ('<img src="' + escapeHtml(lightboxEv.carImg) + '" style="width:100%;border-radius:12px;border:1px solid var(--line-2);">') : '<div class="scai-empty">ไม่มีภาพ</div>')
           + '</div>'
-          + '<div style="display:flex;flex-direction:column;gap:6px;"><b style="color:#6ee7b7;font-size:12.5px;">② จุดจอด &amp; จังหวะคนลงจากรถ (' + escapeHtml(lightboxEv.parkCam || '—') + ')</b>'
-          + (lightboxEv.personImg ? ('<img src="' + escapeHtml(lightboxEv.personImg) + '" style="width:100%;border-radius:12px;border:1px solid rgba(16,185,129,0.4);">') : '<div class="scai-empty">ไม่มีภาพ</div>')
+          + '<div style="display:flex;flex-direction:column;gap:6px;"><b style="color:var(--ok);font-size:12.5px;">② จุดจอด &amp; จังหวะคนลงจากรถ (' + escapeHtml(camWithCh(lightboxEv.parkCam)) + ')</b>'
+          + (lightboxEv.personImg ? ('<img src="' + escapeHtml(lightboxEv.personImg) + '" style="width:100%;border-radius:12px;border:1px solid var(--line-2);">') : '<div class="scai-empty">ไม่มีภาพ</div>')
           + '</div></div>'
-          + (lightboxEv.note ? ('<div style="font-size:12.5px;color:#cbd5e1;">💬 ' + escapeHtml(lightboxEv.note) + '</div>') : '')
+          + (lightboxEv.note ? ('<div style="font-size:12.5px;color:var(--muted);background:var(--panel-2);padding:8px 12px;border-radius:9px;">💬 ' + escapeHtml(lightboxEv.note) + '</div>') : '')
           + '</div></div>';
       }
 
@@ -823,6 +922,23 @@
 
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="set-tab"]'), function (b) {
         b.addEventListener('click', function () { activeTab = b.getAttribute('data-tab') || 'all'; render(); });
+      });
+
+      function selectEventRow(id) {
+        if (!id) return;
+        selectedId = id;
+        editingId = '';
+        render();
+        var mon = container.querySelector('.scai-monitor-anchor');
+        if (mon && mon.scrollIntoView) {
+          try { mon.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        }
+      }
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="select-ev"]'), function (row) {
+        row.addEventListener('click', function () { selectEventRow(row.getAttribute('data-id')); });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="select-ev-btn"]'), function (btn) {
+        btn.addEventListener('click', function (e) { e.stopPropagation(); selectEventRow(btn.getAttribute('data-id')); });
       });
 
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="zoom-ev"]'), function (b) {
