@@ -35,6 +35,7 @@
 <script src="./soc-drop.js?v=20261218a"></script>
 <script src="./soc-requests.js?v=20261212d"></script>
 <script src="./soc-guard-kpi.js?v=20261217c"></script>
+<script src="./soc-cctv-ai.js?v=20261218a"></script>
 <style>
   :root {
     --bg: #0b0e13; --bg-2: #0f131a; --panel: #12161d; --panel-2: #191e27;
@@ -2956,6 +2957,11 @@
               </div>
             </section>
           </div>
+        </sc-if>
+
+        <!-- ===== CCTV AI VISION (ฟีเจอร์CCTV) ===== -->
+        <sc-if value="{{ isCctvAi }}" hint-placeholder-val="{{ false }}">
+          <div ref="{{ cctvAiRef }}" style="min-width: 0;"></div>
         </sc-if>
 
         <!-- ===== SETTINGS ===== -->
@@ -9061,6 +9067,21 @@ class Component extends DCLogic {
       onFlash: (msg) => this.flash(msg)
     });
   };
+  cctvAiRef = (el) => {
+    if (!el) {
+      if (this._cctvAiWidget) { this._cctvAiWidget.destroy(); this._cctvAiWidget = null; this._cctvAiEl = null; }
+      return;
+    }
+    if (el === this._cctvAiEl && this._cctvAiWidget) return;
+    if (this._cctvAiWidget) { this._cctvAiWidget.destroy(); this._cctvAiWidget = null; }
+    if (!window.SOCCctvAi) return;
+    this._cctvAiEl = el;
+    const core = this.core();
+    this._cctvAiWidget = window.SOCCctvAi.mount(el, {
+      isAdmin: !!(core && core.auth && core.auth.isAdmin()),
+      onFlash: (msg) => this.flash(msg)
+    });
+  };
   downloadQr = async () => {
     const draft = this.portalDraft();
     if (!window.QRCode) { this.flash('ไลบรารี QR ยังโหลดไม่เสร็จ กรุณาลองใหม่อีกครั้ง', 'var(--danger)'); return; }
@@ -9633,6 +9654,7 @@ class Component extends DCLogic {
       acc: { kicker: 'Access Control Map', title: 'ผังประตู ACC' },
       roster: { kicker: 'Duty Roster', title: 'ตารางเวร' },
       cctv: { kicker: 'Weekly CCTV Check', title: 'ตรวจกล้องประจำสัปดาห์' },
+      cctvai: { kicker: 'AI Vision & ALPR Command', title: 'ฟีเจอร์CCTV' },
       reqmatch: { kicker: 'Forms ↔ Email Reconciliation', title: 'คำขอ 3 หัวข้อ ↔ อีเมล' },
       guardkpi: { kicker: 'Security Contractor KPI', title: 'KPI รปภ. (7 ข้อ)' },
       pdf: { kicker: 'Report Export', title: 'ส่งออกรายงาน' },
@@ -9812,6 +9834,7 @@ class Component extends DCLogic {
           navItem('records', 'Records', 'RC', 'var(--muted)', String(core.MODULES.reduce((n, m) => n + core.recordCount(m.id), 0))),
           navItem('roster', 'ตารางเวร', 'SH', '#5b7cfa', ''),
           navItem('cctv', 'ตรวจกล้องประจำสัปดาห์', 'CW', '#2fa89a', ''),
+          navItem('cctvai', 'ฟีเจอร์CCTV', 'AI', '#06b6d4', ''),
           navItem('acc', 'ผังประตู ACC', 'AC', '#7c8cff', ''),
           navItem('repairs', 'ตามงานซ่อม', 'RP', '#e0763f', String(this.repairJobs().filter(j => j.status !== 'closed' && j.status !== 'rejected').length)),
           navItem('links', 'รวมลิงก์', 'LK', 'var(--muted)', s.linkLoaded ? String((s.linkRows || []).length) : ''),
@@ -9858,6 +9881,7 @@ class Component extends DCLogic {
       repairs: page === 'repairs' ? this.buildRepairs() : { stats: [], topics: [], cards: [], empty: false, search: '', setSearch: null, heroAction: null, form: null, openNew: null },
       isReqMatch: page === 'reqmatch',
       isGuardKpi: page === 'guardkpi',
+      isCctvAi: page === 'cctvai',
       gk: page === 'guardkpi' ? this.buildGuardKpi() : { year: '2026', yearTh: '2569', month: '1', monthLabel: '', years: [], months: [], canSeed: false, missingTable: false, busy: false, canEdit: false, readOnly: true, stats: [], items: [], matrixCols: [], matrixRows: [] },
       req: page === 'reqmatch' ? this.buildReqMatch() : { busy: false, busyText: '', hasData: false, noData: true, canExport: false, canSaveCloud: false, cloudMissing: false, save: { show: false, date: '', note: '' }, metaText: '', drop: { show: false, loading: false, error: '', empty: false, noPull: true, pullLabel: '', files: [] }, topicCards: [], viewTabs: [], hasEmailWindow: false, winLabel: '', winBorder: '', winBg: '', winFg: '', search: '', isCasesView: false, isAuditView: false, topicBanner: { code: 'PK', title: '', sub: '', color: 'var(--accent)' }, hasMonths: false, monthFilters: [], hasRounds: false, roundFilters: [], statusFilters: [], casesEmpty: false, cases: [], hasPager: false, pageInfo: '', noPrev: true, noNext: true, auditEmpty: true, auditEmails: [] },
       isPdf: page === 'pdf',
@@ -10509,6 +10533,7 @@ class Component extends DCLogic {
          and the panel kept showing a code the portal had already invalidated */
       qrBoxRef: (el) => this.qrBoxRef(el),
       dropBoxRef: this.dropBoxRef,
+      cctvAiRef: this.cctvAiRef,
       copyLink: this.copyLink,
       downloadQr: this.downloadQr,
       requestRegenQr: this.requestRegenQr,
