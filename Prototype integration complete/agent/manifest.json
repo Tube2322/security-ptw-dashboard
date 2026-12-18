@@ -1,0 +1,12 @@
+{
+  "version": "8.0",
+  "releasedAt": "2026-12-18",
+  "notes": "Auto-Update + Remote Update + Auto-Start + 18-Cam Cooperative Re-ID + Host Quota Saver",
+  "files": {
+    "soc_ai_app.py": "b8c050226da35e4956408c060b42b0c514369ffda4a10952eec37f2b0f9bf049",
+    "soc_parking_ai.py": "372c541c8f66fbb03850fdcf2e117994663af3d96672f4c156192b79a9007b87",
+    "soc_vision_reid.py": "fc9e929054c99924e4798e725c202ce78680a75f9dcd0686ac77901f654e6422",
+    "START_SOC_AI.bat": "48b24b5b407ed89555e36e7a768dda993570feadf2676dfdc4474b8c6352bf46",
+    "install.bat": "268723ebd03329adad0a8e24f9646830a5c8b1d1cd002e5e58de03dd56bc9a6f"
+  }
+}

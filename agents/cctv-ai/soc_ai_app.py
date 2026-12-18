@@ -5,6 +5,7 @@ Double-click START_SOC_AI.bat to open this app:
   3. Runs 18-camera NVR6 Playback (06:00-08:00) or Live monitoring
   4. Sends live heartbeat status to /api/cctv-ai so progress & errors show on SOC Vision AI
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -17,11 +18,15 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import scrolledtext
 from urllib import request as urlreq
+from urllib.parse import urlsplit
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 AGENT_SCRIPT = os.path.join(BASE_DIR, "soc_parking_ai.py")
 HOST_NAME = socket.gethostname()[:40]
+AGENT_VERSION = "8.0"
+NO_AUTOSTART_MARKER = os.path.join(BASE_DIR, ".no_autostart")
+UPDATABLE_FILES = {"soc_ai_app.py", "soc_parking_ai.py", "soc_vision_reid.py", "START_SOC_AI.bat", "install.bat"}
 REQUIRED_PKGS = [
     ("cv2", "opencv-python"),
     ("ultralytics", "ultralytics"),
@@ -104,6 +109,7 @@ def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", messa
             "eventsFound": 0,
             "device": "Launcher",
             "host": HOST_NAME,
+            "agentVersion": AGENT_VERSION,
             "lastCmdId": str(last_cmd_id or "")[:48],
             "startedAt": int(started_at or 0),
             "durationMin": int(duration_min or 0),
@@ -155,6 +161,8 @@ def set_autostart(enabled):
         try:
             if os.path.exists(p):
                 os.remove(p)
+            with open(NO_AUTOSTART_MARKER, "w", encoding="utf-8") as mf:
+                mf.write("off\n")
             return True, "ปิดเปิดอัตโนมัติเมื่อเปิดเครื่องแล้ว"
         except Exception as ex:
             return False, f"ลบ Startup ไม่สำเร็จ: {ex}"
@@ -164,33 +172,137 @@ def set_autostart(enabled):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             f.write(vbs)
+        if os.path.exists(NO_AUTOSTART_MARKER):
+            try:
+                os.remove(NO_AUTOSTART_MARKER)
+            except Exception:
+                pass
         return True, "เปิดอัตโนมัติเมื่อเปิดเครื่อง Windows แล้ว (ครั้งหน้าเปิดคอมจะเชื่อมเว็บเองทันที)"
     except Exception as ex:
         return False, f"ตั้ง Startup ไม่สำเร็จ: {ex}"
 
 
+def derive_update_base(api_url):
+    raw = str(api_url or "").strip()
+    if not raw:
+        return ""
+    sp = urlsplit(raw)
+    if sp.scheme not in ("http", "https") or not sp.netloc:
+        return ""
+    return f"{sp.scheme}://{sp.netloc}/agent/"
+
+
+def parse_version_tuple(ver):
+    parts = []
+    for tok in str(ver or "0").strip().lstrip("vV").split("."):
+        num = "".join(ch for ch in tok if ch.isdigit())
+        parts.append(int(num) if num else 0)
+    return tuple(parts) if parts else (0,)
+
+
+def _http_get_bytes(url, timeout=12):
+    req = urlreq.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": f"SOCVisionAI/{AGENT_VERSION}"})
+    with urlreq.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def check_for_update(cfg, timeout=8, fetch_fn=None):
+    base = derive_update_base((cfg or {}).get("api_url", ""))
+    if not base:
+        return False, None, "ไม่พบ api_url ใน config.json"
+    getter = fetch_fn or _http_get_bytes
+    try:
+        raw = getter(f"{base}manifest.json?t={int(time.time())}", timeout=timeout)
+        manifest = json.loads(raw.decode("utf-8"))
+        remote_ver = str(manifest.get("version") or "").strip()
+        if not remote_ver or not isinstance(manifest.get("files"), dict):
+            return False, None, "ไฟล์ manifest ไม่สมบูรณ์"
+        has_new = parse_version_tuple(remote_ver) > parse_version_tuple(AGENT_VERSION)
+        return has_new, manifest, None
+    except Exception as ex:
+        return False, None, f"เช็กอัปเดตไม่สำเร็จ: {ex}"
+
+
+def apply_update(cfg, manifest, base_dir=BASE_DIR, fetch_fn=None, log_fn=None):
+    base = derive_update_base((cfg or {}).get("api_url", ""))
+    if not base:
+        return False, "ไม่พบ api_url ใน config.json"
+    files_map = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files_map, dict) or not files_map:
+        return False, "ไม่มีรายการไฟล์ใน manifest"
+    getter = fetch_fn or _http_get_bytes
+    staged = []
+    try:
+        for fname, expected_sha in files_map.items():
+            if os.path.basename(str(fname)) != str(fname) or fname not in UPDATABLE_FILES:
+                raise ValueError(f"ไม่อนุญาตให้อัปเดตไฟล์: {fname}")
+            exp = str(expected_sha or "").strip().lower()
+            if len(exp) != 64:
+                raise ValueError(f"SHA-256 ไม่ถูกต้องสำหรับ {fname}")
+            if log_fn:
+                log_fn(f"[UPDATE] กำลังดาวน์โหลด {fname}...")
+            data = getter(f"{base}{fname}?t={int(time.time())}", timeout=15)
+            got = hashlib.sha256(data).hexdigest().lower()
+            if got != exp:
+                raise ValueError(f"SHA-256 ไม่ตรงสำหรับ {fname} (ยกเลิกเพื่อความปลอดภัย)")
+            tmp_path = os.path.join(base_dir, f"{fname}.update_tmp")
+            with open(tmp_path, "wb") as f:
+                f.write(data)
+            staged.append((tmp_path, os.path.join(base_dir, fname)))
+        for tmp_path, dst_path in staged:
+            os.replace(tmp_path, dst_path)
+        return True, f"อัปเดตเป็น v{manifest.get('version', '?')} สำเร็จ ({len(staged)} ไฟล์ · config.json เดิมปลอดภัย)"
+    except Exception as ex:
+        for tmp_path, _ in staged:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+        return False, f"อัปเดตไม่สำเร็จ: {ex}"
+
+
+def relaunch_self():
+    bat_path = os.path.join(BASE_DIR, "START_SOC_AI.bat")
+    try:
+        if os.path.exists(bat_path):
+            subprocess.Popen(["cmd", "/c", "start", "", bat_path], cwd=BASE_DIR, creationflags=NO_WIN)
+            return True
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=BASE_DIR, creationflags=NO_WIN)
+        return True
+    except Exception:
+        return False
+
+
 class SocAiApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("SOC Vision AI · 18 กล้อง NVR6 (กด 1 ปุ่มรันอัตโนมัติ)")
+        self.root.title(f"SOC Vision AI v{AGENT_VERSION} · 18 กล้อง NVR6 (Auto-Update + รีโมต)")
         self.root.geometry("760x540")
         self.root.configure(bg="#07111c")
         self.proc = None
         self.running = False
+        self.updating = False
         self.closing = False
         self.handled_cmds = set()
         self.last_cmd_id = ""
         self.job_lock = threading.Lock()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
+        # Auto-enable Windows Startup on first run of v8 unless explicitly disabled by user
+        if not is_autostart_enabled() and not os.path.exists(NO_AUTOSTART_MARKER):
+            set_autostart(True)
+
         # Header
         hdr = tk.Frame(root, bg="#0b1a2b", padx=14, pady=12)
         hdr.pack(fill="x")
         hdr_top = tk.Frame(hdr, bg="#0b1a2b")
         hdr_top.pack(fill="x")
-        tk.Label(hdr_top, text="SOC Vision AI · ตัวรันกล้อง NVR6 (18 กล้อง · รีโมตจากเว็บได้)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 13, "bold")).pack(side="left", anchor="w")
-        self.btn_auto = tk.Button(hdr_top, text="", command=self.toggle_autostart, bg="#1e293b", fg="#e2e8f0", activebackground="#334155", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold"), cursor="hand2")
+        tk.Label(hdr_top, text=f"SOC Vision AI v{AGENT_VERSION} · ตัวรันกล้อง NVR6 (18 กล้อง · รีโมต)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 12, "bold")).pack(side="left", anchor="w")
+        self.btn_auto = tk.Button(hdr_top, text="", command=self.toggle_autostart, bg="#1e293b", fg="#e2e8f0", activebackground="#334155", relief="flat", padx=9, pady=4, font=("Segoe UI", 9, "bold"), cursor="hand2")
         self.btn_auto.pack(side="right")
+        self.btn_update = tk.Button(hdr_top, text=f"🔄 อัปเดต (v{AGENT_VERSION})", command=lambda: self.trigger_update(manual=True), bg="#1e3a5f", fg="#e0f2fe", activebackground="#0284c7", relief="flat", padx=9, pady=4, font=("Segoe UI", 9, "bold"), cursor="hand2")
+        self.btn_update.pack(side="right", padx=(0, 6))
         self._refresh_autostart_btn()
         self.status_lbl = tk.Label(hdr, text="สถานะ: พร้อมรับคำสั่งจากเว็บ SOC Vision AI (ออนไลน์อัตโนมัติ)", bg="#0b1a2b", fg="#38bdf8", font=("Segoe UI", 10))
         self.status_lbl.pack(anchor="w", pady=(4, 0))
@@ -234,10 +346,11 @@ class SocAiApp:
             self.set_status(err, "#f87171")
         else:
             api_ok = bool(cfg.get("api_url") and cfg.get("cctv_ai_key"))
-            self.log(f"[READY] โหลด config.json สำเร็จ · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บ SOC Vision AI: {'ออนไลน์พร้อมรับคำสั่งจากเว็บ' if api_ok else 'ยังไม่ใส่คีย์'}")
-            self.log("[INFO] เปิดหน้าต่างนี้ทิ้งไว้ได้เลย — สั่งดูภาพสด สแกนย้อนหลัง หรือเลือกกล้องจากหน้าเว็บ SOC Vision AI ได้ทันที")
+            self.log(f"[READY] โหลด config.json สำเร็จ (v{AGENT_VERSION}) · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บ SOC Vision AI: {'ออนไลน์พร้อมรับคำสั่งจากเว็บ' if api_ok else 'ยังไม่ใส่คีย์'}")
+            self.log("[INFO] เปิดหน้าต่างนี้ทิ้งไว้ได้เลย — รองรับอัปเดตอัตโนมัติ + สั่งงานจากหน้าเว็บ SOC Vision AI ได้ทันที")
             if api_ok:
                 threading.Thread(target=self._remote_control_loop, daemon=True).start()
+                threading.Thread(target=self._auto_update_on_boot, daemon=True).start()
 
     def _refresh_autostart_btn(self):
         on = is_autostart_enabled()
@@ -252,6 +365,67 @@ class SocAiApp:
         self._refresh_autostart_btn()
         self.log(f"[STARTUP] {msg}")
         self.set_status(msg, "#34d399" if ok else "#f87171")
+
+    def _auto_update_on_boot(self):
+        time.sleep(1.5)
+        if self.closing or self.running or self.updating:
+            return
+        cfg, err = load_config_safe()
+        if err or not cfg:
+            return
+        has_new, manifest, uerr = check_for_update(cfg)
+        if has_new and manifest:
+            self.log(f"[UPDATE] พบเวอร์ชันใหม่ v{manifest.get('version')} — กำลังอัปเดตอัตโนมัติ...")
+            self.trigger_update(manual=False, manifest_override=manifest)
+        elif not uerr:
+            self.log(f"[UPDATE] ตัวรันเป็นเวอร์ชันล่าสุดแล้ว (v{AGENT_VERSION})")
+
+    def trigger_update(self, manual=True, remote=False, cmd_id="", manifest_override=None):
+        if self.updating:
+            return
+        self.updating = True
+        def _run():
+            try:
+                cfg, err = load_config_safe()
+                if err or not cfg:
+                    self.log(f"[UPDATE] {err or 'ไม่พบ config.json'}")
+                    return
+                if self.running:
+                    self.stop_job(remote=remote, cmd_id=cmd_id)
+                    for _ in range(30):
+                        if not self.running:
+                            break
+                        time.sleep(0.1)
+                manifest = manifest_override
+                if manifest is None:
+                    self.set_status("กำลังเช็กเวอร์ชันใหม่จากเว็บ SOC Vision AI...", "#38bdf8")
+                    has_new, manifest, uerr = check_for_update(cfg)
+                    if uerr:
+                        self.log(f"[UPDATE] {uerr}")
+                        self.set_status(uerr, "#f87171")
+                        return
+                    if not has_new and not remote:
+                        msg = f"เป็นเวอร์ชันล่าสุดแล้ว (v{AGENT_VERSION})"
+                        self.log(f"[UPDATE] {msg}")
+                        self.set_status(msg, "#34d399")
+                        return
+                new_ver = str((manifest or {}).get("version") or AGENT_VERSION)
+                self.set_status(f"กำลังอัปเดตเป็น v{new_ver} (ตรวจ SHA-256)...", "#facc15")
+                send_heartbeat(cfg, "installing", "", self.date_var.get().strip(), "", "", f"กำลังอัปเดตตัวรันเป็น v{new_ver}...", last_cmd_id=cmd_id or self.last_cmd_id)
+                ok, msg = apply_update(cfg, manifest, log_fn=self.log)
+                self.log(f"[UPDATE] {msg}")
+                if ok:
+                    self.set_status(f"อัปเดตเป็น v{new_ver} สำเร็จ — กำลังรีสตาร์ต...", "#34d399")
+                    send_heartbeat(cfg, "standby", "", self.date_var.get().strip(), "", "", f"อัปเดตเป็น v{new_ver} สำเร็จ กำลังรีสตาร์ต...", last_cmd_id=cmd_id or self.last_cmd_id)
+                    if relaunch_self():
+                        self.closing = True
+                        self.root.after(400, self.root.destroy)
+                else:
+                    self.set_status(msg, "#f87171")
+                    send_heartbeat(cfg, "standby", "", self.date_var.get().strip(), "", "", msg, last_cmd_id=cmd_id or self.last_cmd_id)
+            finally:
+                self.updating = False
+        threading.Thread(target=_run, daemon=True).start()
 
     def on_close(self):
         self.closing = True
@@ -294,6 +468,9 @@ class SocAiApp:
                     self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} mission={mission} cams={','.join(cams) if cams else 'ALL 18'} target={t_plate or t_color or '-'}")
                     if op == "stop":
                         self.stop_job(remote=True, cmd_id=cid)
+                        last_standby_hb = time.time()
+                    elif op == "update":
+                        self.trigger_update(manual=True, remote=True, cmd_id=cid)
                         last_standby_hb = time.time()
                     else:
                         if self.running:

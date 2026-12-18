@@ -641,7 +641,11 @@
         if (res && res.command) {
           agentCommand = res.command;
           lastCmdSentAt = Date.now();
-          onFlash(op === 'stop' ? '⏹ ส่งคำสั่งหยุดไปยังเครื่องกล้องแล้ว (~4 วินาที)' : '✓ ส่งคำสั่งไปยังเครื่องกล้องแล้ว รอภาพสดขึ้นจอภายใน ~4-8 วินาที');
+          onFlash(
+            op === 'stop' ? '⏹ ส่งคำสั่งหยุดไปยังเครื่องกล้องแล้ว (~12 วินาที)'
+              : op === 'update' ? '🔄 ส่งคำสั่งอัปเดตตัวรันไปที่เครื่องกล้องแล้ว — เครื่องจะอัปเดตและออนไลน์ใหม่ใน ~15 วิ'
+              : '✓ ส่งคำสั่งไปยังเครื่องกล้องแล้ว รอภาพสดขึ้นจอภายใน ~12 วินาที'
+          );
         }
       } catch (err) {
         onFlash('ส่งคำสั่งไม่สำเร็จ: ' + (err && err.message ? err.message : 'error'));
@@ -904,7 +908,7 @@
         + '</div>'
         + '<div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);font-family:\'IBM Plex Mono\',monospace;">'
         + (effAg && effAg.device ? '<span>' + escapeHtml(effAg.device) + '</span>' : '')
-        + (effAg && effAg.host ? '<span>PC: ' + escapeHtml(effAg.host) + '</span>' : '')
+        + (effAg && effAg.host ? '<span>PC: ' + escapeHtml(effAg.host) + (effAg.agentVersion ? (' · v' + escapeHtml(effAg.agentVersion)) : '') + '</span>' : '')
         + (effAg ? '<span><b style="color:var(--text);">' + agDone + '/' + agTotal + '</b> กล้อง · <b style="color:var(--accent);">' + agPct + '%</b></span>' : '')
         + '<span>' + escapeHtml(agTimeAgo) + '</span>'
         + '</div></div>'
@@ -1080,6 +1084,7 @@
         + (demoMode ? '🧪 กำลังแสดงพรีวิวตัวอย่าง' : (cmdSending ? '⏳ กำลังส่งคำสั่ง…' : (remoteMode === 'test' ? '📸 ดึงภาพสดจากกล้องนี้' : '▶ สั่งเครื่องกล้องเริ่มทำงาน')))
         + '</button>'
         + '<button type="button" class="scai-btn danger" data-scai="remote-stop-btn" ' + (cmdSending || demoMode ? 'disabled' : '') + '>⏹ หยุด</button>'
+        + '<button type="button" class="scai-btn" data-scai="remote-update-btn" title="สั่งให้เครื่องกล้องเช็กและอัปเดตตัวรันเป็นเวอร์ชันล่าสุดอัตโนมัติ (ไม่แตะ config.json)" ' + (cmdSending || demoMode ? 'disabled' : '') + '>🔄 อัปเดต</button>'
         + '</div>'
         + '<div style="font-size:11.5px;color:var(--muted);">'
         + (demoMode
@@ -1518,6 +1523,8 @@
       });
       var remStopBtn = container.querySelector('[data-scai="remote-stop-btn"]');
       if (remStopBtn) remStopBtn.addEventListener('click', function () { if (!demoMode) sendRemoteCommand('stop'); });
+      var remUpdateBtn = container.querySelector('[data-scai="remote-update-btn"]');
+      if (remUpdateBtn) remUpdateBtn.addEventListener('click', function () { if (!demoMode) sendRemoteCommand('update'); });
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="zoom-live"]'), function (b) {
         b.addEventListener('click', function () { if ((demoMode ? demoLf : liveFrame) && (demoMode ? demoLf : liveFrame).img) { liveLightbox = true; render(); } });
       });
