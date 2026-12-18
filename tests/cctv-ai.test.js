@@ -35,6 +35,11 @@ test('SOCCctvAi normalizes Thai plates, matches staff whitelist, computes stats,
   assert.strictEqual(ui.filterEvents(enriched, { camera: 'FD-OD-1-5' }).length, 1);
   assert.strictEqual(ui.filterEvents(enriched, { tab: 'staff' }).length, 1);
   assert.strictEqual(ui.filterEvents(enriched, { query: 'สมชาย' }).length, 1);
+
+  assert.deepStrictEqual(ui.resolveRemoteCameras('one', 'FD-OD-2-7'), ['FD-OD-2-7']);
+  assert.strictEqual(ui.resolveRemoteCameras('hybrid').length, 4);
+  assert.strictEqual(ui.resolveRemoteCameras('plate').length, 3);
+  assert.deepStrictEqual(ui.resolveRemoteCameras('all'), []);
 });
 
 test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection events', async () => {
@@ -64,13 +69,39 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const unauth = await api.handleAction({ action: 'list' }, {}, env, deps);
   assert.strictEqual(unauth.status, 401);
 
-  /* Local Python agent sends heartbeat & ingests with x-cctv-key */
+  /* Local Python agent sends heartbeat (with live preview) & ingests with x-cctv-key */
   const hb = await api.handleAction({
     action: 'heartbeat',
-    status: { state: 'running', mode: 'playback', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16' }
+    status: { state: 'running', mode: 'playback', date: '2026-12-18', startTime: '06:00', endTime: '08:00', currentCam: 'FD-OD-2-7', doneCams: 5, totalCams: 18, eventsFound: 1, device: 'CPU', host: 'SOC-PC', message: 'กำลังสแกน D16', previewImg: 'data:image/jpeg;base64,live123', previewCam: 'FD-OD-2-7 (D16)', cars: 2, persons: 1, lastCmdId: 'cmd_1' }
   }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
   assert.strictEqual(hb.status, 200);
   assert.strictEqual(hb.body.agentStatus.doneCams, 5);
+  assert.strictEqual(hb.body.liveFrame.cars, 2);
+
+  /* Subsequent heartbeat without previewImg must preserve liveFrame */
+  const hb2 = await api.handleAction({
+    action: 'heartbeat',
+    status: { state: 'standby', host: 'SOC-PC', message: 'พร้อมรับคำสั่ง' }
+  }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
+  assert.strictEqual(hb2.status, 200);
+  assert.strictEqual(hb2.body.liveFrame, null);
+
+  /* Remote command: agent key blocked (403), Admin Console user JWT allowed (200) */
+  const cmdForbidden = await api.handleAction({ action: 'command', command: { op: 'start', mode: 'live', cameras: ['FD-OD-2-7'] } }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
+  assert.strictEqual(cmdForbidden.status, 403);
+
+  const cmdOk = await api.handleAction({ action: 'command', command: { op: 'start', mode: 'live', cameras: ['FD-OD-2-7', 'INVALID-CAM'], workers: 2 } }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  assert.strictEqual(cmdOk.status, 200);
+  assert.deepStrictEqual(cmdOk.body.command.cameras, ['FD-OD-2-7']);
+
+  const polled = await api.handleAction({ action: 'poll_command' }, { 'x-cctv-key': 'agent-secret-123' }, env, deps);
+  assert.strictEqual(polled.status, 200);
+  assert.strictEqual(polled.body.command.id, cmdOk.body.command.id);
+
+  const liveSt = await api.handleAction({ action: 'live_status' }, { authorization: 'Bearer valid-jwt' }, env, deps);
+  assert.strictEqual(liveSt.status, 200);
+  assert.strictEqual(liveSt.body.liveFrame.img, 'data:image/jpeg;base64,live123');
+  assert.strictEqual(liveSt.body.agentCommand.id, cmdOk.body.command.id);
 
   const ing = await api.handleAction({
     action: 'ingest',
@@ -83,7 +114,9 @@ test('api/cctv-ai enforces auth, ingests/lists/updates/deletes AI detection even
   const listed = await api.handleAction({ action: 'list', date: '2026-12-18' }, { authorization: 'Bearer valid-jwt' }, env, deps);
   assert.strictEqual(listed.status, 200);
   assert.strictEqual(listed.body.events.length, 1);
-  assert.strictEqual(listed.body.agentStatus.currentCam, 'FD-OD-2-7');
+  assert.strictEqual(listed.body.agentStatus.state, 'standby');
+  assert.strictEqual(listed.body.liveFrame.cam, 'FD-OD-2-7 (D16)');
+  assert.strictEqual(listed.body.agentCommand.op, 'start');
 
   const upd = await api.handleAction({
     action: 'update', id: 'det1', date: '2026-12-18', patch: { status: 'verified', staffName: 'คุณสมชาย' }
