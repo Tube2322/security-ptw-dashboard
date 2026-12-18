@@ -1004,9 +1004,13 @@
       if (!st) return;
 
       var activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      var activeKey = (activeEl && container.contains(activeEl)) ? activeEl.getAttribute('data-sd') : null;
+      var isEditableFocus = !!(activeEl && container.contains(activeEl) && /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName));
+      var activeKey = isEditableFocus ? activeEl.getAttribute('data-sd') : null;
       var activeSel = activeKey && typeof activeEl.selectionStart === 'number'
         ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
+      var prevScrollX = typeof window !== 'undefined' ? (window.scrollX || window.pageXOffset || 0) : 0;
+      var prevScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+      var prevHeight = container.offsetHeight || 0;
 
       var hasValidRoom = !!channelTopic(st.room, allowTeam);
       var dropUrl = !st.isTeamRoom && st.room ? buildDropUrl(window.location.href, st.room) : '';
@@ -1299,7 +1303,9 @@
 
       html += '</div>';
 
+      if (prevHeight > 0) container.style.minHeight = prevHeight + 'px';
       container.innerHTML = html;
+      container.style.minHeight = '';
       container.appendChild(hiddenFileInput);
 
       var qrEl = container.querySelector('[data-sd="qr-box"]');
@@ -1594,11 +1600,15 @@
       if (activeKey) {
         var restore = container.querySelector('[data-sd="' + activeKey + '"]');
         if (restore && restore.focus) {
-          restore.focus();
+          try { restore.focus({ preventScroll: true }); } catch (e) { restore.focus(); }
           if (activeSel && restore.setSelectionRange) {
             try { restore.setSelectionRange(activeSel.start, activeSel.end); } catch (e) {}
           }
         }
+      }
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        var nowY = window.scrollY || window.pageYOffset || 0;
+        if (Math.abs(nowY - prevScrollY) > 2) window.scrollTo(prevScrollX, prevScrollY);
       }
     }
 

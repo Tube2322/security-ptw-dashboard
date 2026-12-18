@@ -522,6 +522,17 @@
     var selectedId = '';
     var lightboxEv = null;
     var destroyed = false;
+    var lastLiveSig = '';
+
+    function computeLiveSig(ag, lf, cmd) {
+      return [
+        ag ? ag.state : '', ag ? ag.currentCam : '', ag ? ag.doneCams : '',
+        ag ? ag.eventsFound : '', ag ? ag.progressPct : '', ag ? ag.frameSeq : '',
+        ag ? ag.message : '', ag ? ag.memoryCount : '',
+        ag && Array.isArray(ag.activeJourneys) ? ag.activeJourneys.length : 0,
+        lf ? lf.capturedAt : '', cmd ? cmd.id : ''
+      ].join('|');
+    }
 
     var hiddenImport = document.createElement('input');
     hiddenImport.type = 'file';
@@ -563,6 +574,7 @@
         if (agentStatus && typeof agentStatus.eventsFound === 'number') {
           lastKnownEventsFound = agentStatus.eventsFound;
         }
+        lastLiveSig = computeLiveSig(agentStatus, liveFrame, agentCommand);
       } catch (err) {
         apiError = err && err.message ? err.message : 'โหลดข้อมูลไม่สำเร็จ';
       } finally {
@@ -586,6 +598,9 @@
           return;
         }
         lastKnownEventsFound = foundNow;
+        var nextSig = computeLiveSig(agentStatus, liveFrame, agentCommand);
+        if (nextSig === lastLiveSig) return;
+        lastLiveSig = nextSig;
         var activeEl = typeof document !== 'undefined' ? document.activeElement : null;
         var isTyping = !!(editingId || lightboxEv || liveLightbox || (activeEl && container.contains(activeEl) && /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName)));
         if (isTyping) {
@@ -757,9 +772,13 @@
     function render() {
       if (destroyed) return;
       var activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      var activeKey = (activeEl && container.contains(activeEl)) ? activeEl.getAttribute('data-scai') : null;
+      var isEditableFocus = !!(activeEl && container.contains(activeEl) && /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName));
+      var activeKey = isEditableFocus ? activeEl.getAttribute('data-scai') : null;
       var activeSel = activeKey && typeof activeEl.selectionStart === 'number'
         ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
+      var prevScrollX = typeof window !== 'undefined' ? (window.scrollX || window.pageXOffset || 0) : 0;
+      var prevScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+      var prevHeight = container.offsetHeight || 0;
 
       var staffList = parseStaffLines(staffText);
       var rawList = demoMode ? buildSampleEvents() : events;
@@ -1350,7 +1369,9 @@
       }
 
       html += '</div>';
+      if (prevHeight > 0) container.style.minHeight = prevHeight + 'px';
       container.innerHTML = html;
+      container.style.minHeight = '';
       container.appendChild(hiddenImport);
 
       /* Wire DOM Events */
@@ -1565,11 +1586,15 @@
       if (activeKey) {
         var restore = container.querySelector('[data-scai="' + activeKey + '"]');
         if (restore && restore.focus) {
-          restore.focus();
+          try { restore.focus({ preventScroll: true }); } catch (_) { restore.focus(); }
           if (activeSel && restore.setSelectionRange) {
             try { restore.setSelectionRange(activeSel.start, activeSel.end); } catch (_) {}
           }
         }
+      }
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        var nowY = window.scrollY || window.pageYOffset || 0;
+        if (Math.abs(nowY - prevScrollY) > 2) window.scrollTo(prevScrollX, prevScrollY);
       }
     }
 
