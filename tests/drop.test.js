@@ -121,3 +121,97 @@ test('api/drop enforces TEAM auth, 1 GB cap, room isolation, 24h expiry sweep, a
   assert.strictEqual(fin.body.deleted, 1);
   assert.strictEqual(store.length, 0, 'blob store is completely empty after finish');
 });
+
+test('SOCDrop.groupDropFiles groups labeled files and keeps unlabeled files in flat order', () => {
+  const files = [
+    { pathname: 'p1', name: '1.jpg', size: 100, uploadedAt: 300, group: 'งานประตูชั้น 3' },
+    { pathname: 'p2', name: '2.jpg', size: 250, uploadedAt: 200, group: 'งานประตูชั้น 3' },
+    { pathname: 'p3', name: '3.pdf', size: 500, uploadedAt: 100, group: '' }
+  ];
+  const out = drop.groupDropFiles(files);
+  assert.strictEqual(out.groups.length, 1);
+  assert.strictEqual(out.groups[0].title, 'งานประตูชั้น 3');
+  assert.strictEqual(out.groups[0].files.length, 2);
+  assert.strictEqual(out.groups[0].totalBytes, 350);
+  assert.strictEqual(out.ungrouped.length, 1);
+  assert.strictEqual(out.ungrouped[0].name, '3.pdf');
+
+  const flat = drop.groupDropFiles([
+    { pathname: 'a', name: 'a.jpg', size: 10, uploadedAt: 3, group: '' },
+    { pathname: 'b', name: 'b.jpg', size: 20, uploadedAt: 2, group: '' },
+    { pathname: 'c', name: 'c.jpg', size: 30, uploadedAt: 1 }
+  ]);
+  assert.strictEqual(flat.groups.length, 0);
+  assert.deepStrictEqual(flat.ungrouped.map((f) => f.name), ['a.jpg', 'b.jpg', 'c.jpg']);
+});
+
+test('api/drop supports grouping 2 of 3 files, renaming, ungrouping, and finish-many with room isolation', async () => {
+  const env = { BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_storeGrp_secretvalue' };
+  const store = [];
+  const bodies = {};
+  const deps = {
+    list: async ({ prefix }) => ({
+      blobs: store.filter((b) => b.pathname.startsWith(prefix)),
+      hasMore: false
+    }),
+    get: async (pathname) => {
+      if (!Object.prototype.hasOwnProperty.call(bodies, pathname)) return { statusCode: 404 };
+      return { statusCode: 200, text: bodies[pathname] };
+    },
+    put: async (pathname, body) => {
+      bodies[pathname] = String(body);
+      const url = 'https://blob.test/' + pathname;
+      const idx = store.findIndex((b) => b.pathname === pathname);
+      const rec = { pathname, url, size: bodies[pathname].length, uploadedAt: new Date().toISOString() };
+      if (idx >= 0) store[idx] = rec; else store.push(rec);
+      return rec;
+    },
+    del: async (urls) => {
+      const arr = Array.isArray(urls) ? urls : [urls];
+      arr.forEach((u) => {
+        const idx = store.findIndex((b) => b.url === u);
+        if (idx >= 0) {
+          delete bodies[store[idx].pathname];
+          store.splice(idx, 1);
+        }
+      });
+    },
+    generateClientToken: async (opts) => 'tok_' + opts.pathname
+  };
+
+  const prefix = 'drop/room-556677/';
+  const p1 = api.buildPathname(prefix, 'img1.jpg', 'Tube', '', Date.now() - 3000, 'f1');
+  const p2 = api.buildPathname(prefix, 'img2.jpg', 'Tube', '', Date.now() - 2000, 'f2');
+  const p3 = api.buildPathname(prefix, 'img3.jpg', 'Tube', '', Date.now() - 1000, 'f3', 'งานเดิม');
+  [p1, p2, p3].forEach((p, i) => store.push({ pathname: p, url: 'https://blob.test/' + p, size: 100 * (i + 1), uploadedAt: new Date(Date.now() - (3 - i) * 1000).toISOString() }));
+
+  /* Cross-room set-group & finish-many rejected */
+  const badGrp = await api.handleAction({ action: 'set-group', room: '999999', pathnames: [p1], group: 'hack' }, {}, env, deps);
+  assert.strictEqual(badGrp.status, 403);
+  const badFin = await api.handleAction({ action: 'finish-many', room: '999999', pathnames: [p1] }, {}, env, deps);
+  assert.strictEqual(badFin.status, 403);
+
+  /* Group files 1 & 2 together; ungroup file 3 */
+  const gRes = await api.handleAction({ action: 'set-group', room: '556677', pathnames: [p1, p2], group: 'งานซ่อมกล้องชั้น 3' }, {}, env, deps);
+  assert.strictEqual(gRes.status, 200);
+  const uRes = await api.handleAction({ action: 'set-group', room: '556677', pathnames: [p3], group: '' }, {}, env, deps);
+  assert.strictEqual(uRes.status, 200);
+
+  /* List excludes _groups.json and applies group overrides */
+  const listed = await api.handleAction({ action: 'list', room: '556677' }, {}, env, deps);
+  assert.strictEqual(listed.status, 200);
+  assert.strictEqual(listed.body.files.length, 3);
+  const byName = Object.fromEntries(listed.body.files.map((f) => [f.name, f]));
+  assert.strictEqual(byName['img1.jpg'].group, 'งานซ่อมกล้องชั้น 3');
+  assert.strictEqual(byName['img2.jpg'].group, 'งานซ่อมกล้องชั้น 3');
+  assert.strictEqual(byName['img3.jpg'].group, '');
+
+  /* Finish-many deletes the 2 grouped files, leaving img3.jpg */
+  const finGrp = await api.handleAction({ action: 'finish-many', room: '556677', pathnames: [p1, p2] }, {}, env, deps);
+  assert.strictEqual(finGrp.status, 200);
+  assert.strictEqual(finGrp.body.deleted, 2);
+
+  const after = await api.handleAction({ action: 'list', room: '556677' }, {}, env, deps);
+  assert.strictEqual(after.body.files.length, 1);
+  assert.strictEqual(after.body.files[0].name, 'img3.jpg');
+});
