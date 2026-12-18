@@ -146,6 +146,13 @@
     return id;
   }
 
+  function resolveRemoteCameras(preset, singleCam) {
+    if (preset === 'one') return [String(singleCam || 'FD-OD-2-7').trim().toUpperCase()];
+    if (preset === 'hybrid') return CAMERAS.filter(function (c) { return c.role === 'hybrid'; }).map(function (c) { return c.id; });
+    if (preset === 'plate') return CAMERAS.filter(function (c) { return c.role === 'plate'; }).map(function (c) { return c.id; });
+    return [];
+  }
+
   function makeHudPlaceholderSvg(kind, camId, plateText, timeText) {
     var isCar = kind === 'car';
     var accent = isCar ? '#0f8a99' : '#2b9270';
@@ -312,7 +319,19 @@
       '.scai-empty { border: 1px dashed var(--line-2); border-radius: 12px; padding: 28px 18px; text-align: center; background: var(--panel-2); display: flex; flex-direction: column; align-items: center; gap: 8px; }',
       '.scai-modal-bg { position: fixed; inset: 0; z-index: 9999; background: rgba(15,23,42,0.58); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px; }',
       '.scai-modal { width: min(1040px, 100%); max-height: 92vh; overflow: auto; border-radius: 16px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); box-shadow: 0 20px 50px rgba(15,23,42,0.22); padding: 18px 20px; display: flex; flex-direction: column; gap: 13px; }',
-      '@media (max-width: 920px) { .scai-monitor-grid { grid-template-columns: 1fr; } }',
+      '.scai-live-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 14px; align-items: stretch; }',
+      '.scai-live-screen { position: relative; aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-2); background: #0f172a; cursor: pointer; display: flex; align-items: center; justify-content: center; }',
+      '.scai-live-screen img { width: 100%; height: 100%; object-fit: contain; display: block; background: #0f172a; }',
+      '.scai-live-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; text-align: center; padding: 20px; color: var(--muted); background: var(--panel-2); width: 100%; height: 100%; font-size: 12.5px; }',
+      '.scai-live-top { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; flex-wrap: wrap; }',
+      '.scai-live-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: rgba(15,23,42,0.78); color: #f8fafc; backdrop-filter: blur(4px); font-family: "IBM Plex Mono", monospace; }',
+      '.scai-live-pill.ok { background: rgba(15,138,153,0.88); }',
+      '.scai-remote-box { border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }',
+      '.scai-remote-lbl { font-size: 11.5px; font-weight: 700; color: var(--muted); }',
+      '.scai-remote-pills { display: flex; flex-wrap: wrap; gap: 6px; }',
+      '.scai-remote-pill { min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 500; }',
+      '.scai-remote-pill.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }',
+      '@media (max-width: 920px) { .scai-monitor-grid, .scai-live-grid { grid-template-columns: 1fr; } }',
       '@media (max-width: 620px) { .scai-monitor-screens { grid-template-columns: 1fr; } }'
     ].join('\n');
     var st = document.createElement('style');
@@ -332,6 +351,18 @@
 
     var events = [];
     var agentStatus = null;
+    var agentCommand = null;
+    var liveFrame = null;
+    var cmdSending = false;
+    var lastCmdSentAt = 0;
+    var lastKnownEventsFound = -1;
+    var remoteMode = 'live';
+    var remotePreset = 'one';
+    var remoteCam = 'FD-OD-2-7';
+    var remoteDate = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    var remoteStart = '06:00';
+    var remoteEnd = '08:00';
+    var liveLightbox = false;
     var demoMode = false;
     var loading = false;
     var apiError = '';
@@ -384,10 +415,76 @@
         var data = await callApi({ action: 'list', date: activeDate });
         events = Array.isArray(data.events) ? data.events : [];
         agentStatus = data.agentStatus || null;
+        agentCommand = data.agentCommand || null;
+        liveFrame = data.liveFrame || null;
+        if (agentStatus && typeof agentStatus.eventsFound === 'number') {
+          lastKnownEventsFound = agentStatus.eventsFound;
+        }
       } catch (err) {
         apiError = err && err.message ? err.message : 'โหลดข้อมูลไม่สำเร็จ';
       } finally {
         loading = false;
+        if (!destroyed) render();
+      }
+    }
+
+    async function pollLiveStatus() {
+      if (destroyed || demoMode) return;
+      try {
+        var data = await callApi({ action: 'live_status' });
+        if (destroyed) return;
+        agentStatus = data.agentStatus || agentStatus;
+        agentCommand = data.agentCommand || agentCommand;
+        liveFrame = data.liveFrame || liveFrame;
+        var foundNow = agentStatus && typeof agentStatus.eventsFound === 'number' ? agentStatus.eventsFound : lastKnownEventsFound;
+        if (lastKnownEventsFound >= 0 && foundNow > lastKnownEventsFound) {
+          lastKnownEventsFound = foundNow;
+          loadEvents(true);
+          return;
+        }
+        lastKnownEventsFound = foundNow;
+        var activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        var isTyping = !!(editingId || lightboxEv || liveLightbox || (activeEl && container.contains(activeEl) && /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName)));
+        if (isTyping) {
+          var liveImgEl = container.querySelector('[data-scai="live-img"]');
+          if (liveImgEl && liveFrame && liveFrame.img) liveImgEl.src = liveFrame.img;
+          var liveMetaEl = container.querySelector('[data-scai="live-meta"]');
+          if (liveMetaEl && liveFrame && liveFrame.capturedAt) liveMetaEl.textContent = '🕒 ' + formatTime(liveFrame.capturedAt) + ' น.';
+        } else {
+          render();
+        }
+      } catch (_) {}
+    }
+
+    async function sendRemoteCommand(op) {
+      if (cmdSending) return;
+      cmdSending = true;
+      render();
+      try {
+        var mode = op === 'snapshot' ? 'test' : remoteMode;
+        var cams = op === 'stop' ? [] : (mode === 'test' ? [remoteCam] : resolveRemoteCameras(remotePreset, remoteCam));
+        var workers = cams.length === 1 ? 1 : 2;
+        var res = await callApi({
+          action: 'command',
+          command: {
+            op: op,
+            mode: mode,
+            date: remoteDate,
+            startTime: remoteStart,
+            endTime: remoteEnd,
+            cameras: cams,
+            workers: workers
+          }
+        });
+        if (res && res.command) {
+          agentCommand = res.command;
+          lastCmdSentAt = Date.now();
+          onFlash(op === 'stop' ? '⏹ ส่งคำสั่งหยุดไปยังเครื่องกล้องแล้ว (~4 วินาที)' : '✓ ส่งคำสั่งไปยังเครื่องกล้องแล้ว รอภาพสดขึ้นจอภายใน ~4-8 วินาที');
+        }
+      } catch (err) {
+        onFlash('ส่งคำสั่งไม่สำเร็จ: ' + (err && err.message ? err.message : 'error'));
+      } finally {
+        cmdSending = false;
         if (!destroyed) render();
       }
     }
@@ -544,7 +641,7 @@
       var agBadgeText = demoMode
         ? 'โหมดพรีวิวตัวอย่าง · ไม่บันทึกข้อมูลจริง'
         : (agOnline
-          ? (agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'installing' ? 'กำลังติดตั้งระบบบนเครื่องกล้อง…' : 'เครื่องกล้องออนไลน์ · ' + (ag.mode === 'live' ? 'ดูสด 18 กล้อง' : ag.mode === 'test' ? 'ทดสอบ 1 กล้อง' : 'สแกนย้อนหลัง'))
+          ? (agState === 'done' ? 'สแกนเสร็จสมบูรณ์' : agState === 'standby' ? 'เครื่องกล้องออนไลน์ · พร้อมรับคำสั่ง' : agState === 'error' ? 'เครื่องกล้องแจ้งข้อผิดพลาด' : agState === 'installing' ? 'กำลังติดตั้งระบบบนเครื่องกล้อง…' : 'เครื่องกล้องออนไลน์ · ' + (ag.mode === 'live' ? 'ดูสด AI' : ag.mode === 'test' ? 'ดึงภาพสด' : 'สแกนย้อนหลัง'))
           : (stats.total > 0 ? 'พร้อมใช้งาน · มีข้อมูลตรวจจับ' : 'รอเครื่องกล้องเชื่อมต่อ'));
 
       /* 1. White Main-Site Command Header + Full Live Agent Status + 4 KPIs */
@@ -578,15 +675,16 @@
         var agDone = ag ? Math.min(agTotal, Number(ag.doneCams) || 0) : 0;
         var agPct = agTotal > 0 ? Math.round((agDone / agTotal) * 100) : 0;
         var agModeLabel = !ag ? 'ยังไม่ได้รับสัญญาณจากเครื่องกล้อง (เปิด START_SOC_AI ที่เครื่องกล้องเพื่อเริ่ม)'
-          : (ag.mode === 'live' ? 'โหมดดูสดเรียลไทม์ 18 กล้อง'
-            : ag.mode === 'test' ? 'โหมดทดสอบเชื่อมต่อ 1 กล้อง'
+          : (agState === 'standby' ? 'สแตนด์บายพร้อมรับคำสั่งจากหน้าเว็บ (เลือกกล้องและกดสั่งงานด้านล่างได้เลย)'
+            : ag.mode === 'live' ? 'โหมดดูสดพร้อมกรอบ AI'
+            : ag.mode === 'test' ? 'โหมดดึงภาพสด 1 เฟรม'
             : 'โหมดสแกนย้อนหลัง ' + (ag.date ? formatThaiDate(ag.date) + ' ' : '') + (ag.startTime && ag.endTime ? (ag.startTime + '–' + ag.endTime + ' น.') : ''));
         var agTimeAgo = !ag ? '—' : (agAgeSec < 60 ? ('อัปเดต ' + agAgeSec + ' วิที่แล้ว') : agAgeSec < 3600 ? ('อัปเดต ' + Math.round(agAgeSec / 60) + ' นาทีที่แล้ว') : ('อัปเดตเวลา ' + formatTime(ag.updatedAt) + ' น.'));
         html += '<div class="scai-status-bar">'
           + '<div class="scai-status-row">'
           + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
           + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:' + agDotColor + ';"><span style="width:9px;height:9px;border-radius:99px;background:' + agDotColor + ';"></span>'
-          + escapeHtml(!ag ? 'สถานะเครื่องกล้อง: รอเชื่อมต่อ' : agState === 'error' ? 'สถานะเครื่องกล้อง: แจ้งข้อผิดพลาด' : agState === 'done' ? 'สถานะเครื่องกล้อง: สแกนเสร็จสิ้น' : agState === 'installing' ? 'สถานะเครื่องกล้อง: กำลังติดตั้งไลบรารี' : agOnline ? 'สถานะเครื่องกล้อง: กำลังทำงาน' : 'สถานะเครื่องกล้อง: หยุดส่งสัญญาณ') + '</span>'
+          + escapeHtml(!ag ? 'สถานะเครื่องกล้อง: รอเชื่อมต่อ' : agState === 'error' ? 'สถานะเครื่องกล้อง: แจ้งข้อผิดพลาด' : agState === 'done' ? 'สถานะเครื่องกล้อง: สแกนเสร็จสิ้น' : agState === 'standby' ? 'สถานะเครื่องกล้อง: ออนไลน์พร้อมรับคำสั่ง' : agState === 'installing' ? 'สถานะเครื่องกล้อง: กำลังติดตั้งไลบรารี' : agOnline ? 'สถานะเครื่องกล้อง: กำลังทำงาน' : 'สถานะเครื่องกล้อง: หยุดส่งสัญญาณ') + '</span>'
           + '<span style="color:var(--muted);">· ' + escapeHtml(agModeLabel) + '</span>'
           + (ag && ag.currentCam ? '<span style="font-family:\'IBM Plex Mono\',monospace;font-weight:700;color:var(--accent);background:var(--panel);border:1px solid var(--line-2);padding:1px 7px;border-radius:6px;font-size:11.5px;">กล้องล่าสุด: ' + escapeHtml(ag.currentCam) + '</span>' : '')
           + '</div>'
@@ -637,6 +735,96 @@
           + '<div style="font-size:12px;color:var(--muted);">รันแอป <b>START_SOC_AI</b> บนเครื่องกล้อง (<b>0 โทเค้น</b>) ภาพหลักฐานและสถานะจะส่งขึ้นมาแสดงที่จอมอนิเตอร์ด้านล่างอัตโนมัติทุก 12 วินาที</div>'
           + '<pre class="scai-code">' + escapeHtml(buildAgentSnippet(fullApiUrl)) + '</pre>'
           + '</section>';
+      }
+
+      /* 1.5 Live Camera AI Feed + Web Remote Control */
+      if (!demoMode) {
+        var lf = liveFrame;
+        var lfAgeSec = lf && lf.updatedAt ? Math.max(0, Math.round((Date.now() - Number(lf.updatedAt)) / 1000)) : 999999;
+        var lfAgeTxt = !lf ? '' : (lfAgeSec < 60 ? ('อัปเดต ' + lfAgeSec + ' วิที่แล้ว') : lfAgeSec < 3600 ? ('อัปเดต ' + Math.round(lfAgeSec / 60) + ' นาทีที่แล้ว') : ('เวลา ' + formatTime(lf.capturedAt) + ' น.'));
+        var cmdAcked = !!(agentCommand && ag && ag.lastCmdId && ag.lastCmdId === agentCommand.id);
+        var cmdAgeSec = agentCommand && agentCommand.createdAt ? Math.max(0, Math.round((Date.now() - Number(agentCommand.createdAt)) / 1000)) : 999999;
+        html += '<section class="scai-panel">'
+          + '<div class="scai-panel-head">'
+          + '<div><b style="font-size:14.5px;color:var(--text);">📡 จอสดจากกล้อง NVR6 &amp; รีโมตสั่งงานเครื่องกล้อง</b>'
+          + '<span style="font-size:12px;color:var(--muted);margin-left:8px;">เห็นภาพจริงจากกล้องพร้อมกรอบ AI อัปเดตทุก ~3 วินาที และเลือกโหมด/กล้องสั่งงานได้จากเว็บนี้เลย</span></div>'
+          + (lf && lf.img ? '<button type="button" class="scai-btn soft" data-scai="zoom-live" style="min-height:29px;padding:0 10px;">🔍 ขยายจอสด</button>' : '')
+          + '</div>'
+          + '<div class="scai-live-grid">'
+          + '<div class="scai-live-screen" ' + (lf && lf.img ? 'data-scai="zoom-live"' : 'style="cursor:default;"') + '>';
+
+        if (lf && lf.img) {
+          html += '<img data-scai="live-img" src="' + escapeHtml(lf.img) + '" alt="ภาพสดจากกล้อง NVR6 พร้อมกรอบ AI">'
+            + '<div class="scai-live-top">'
+            + '<span class="scai-live-pill ok">● ภาพสดจากกล้อง · ' + escapeHtml(lf.cam || 'NVR6') + '</span>'
+            + '<span class="scai-live-pill">🚗 รถ ' + (lf.cars || 0) + ' · 🚶 คน ' + (lf.persons || 0) + '</span>'
+            + '</div>'
+            + '<div class="scai-screen-foot">'
+            + '<span class="scai-screen-pill" data-scai="live-meta">🕒 ' + escapeHtml(formatTime(lf.capturedAt)) + ' น. · ' + escapeHtml(lfAgeTxt) + '</span>'
+            + '<span class="scai-screen-pill">คลิกเพื่อขยายเต็มจอ</span>'
+            + '</div>';
+        } else {
+          html += '<div class="scai-live-empty">'
+            + '<span style="font-size:28px;">📡</span>'
+            + '<b style="color:var(--text);">ยังไม่มีภาพสดจากกล้อง NVR6</b>'
+            + '<span>เปิดแอป <b>START_SOC_AI (v4)</b> ที่เครื่องกล้องไว้ แล้วกด <b>📸 ภาพสด 1 เฟรม</b> หรือ <b>▶ สั่งเครื่องกล้องเริ่มทำงาน</b> ด้านขวา ภาพจริงจากกล้องพร้อมกรอบ AI จะเด้งขึ้นจอนี้ทันที</span>'
+            + '</div>';
+        }
+
+        html += '</div>'
+          + '<div class="scai-remote-box">'
+          + '<div style="display:flex;flex-direction:column;gap:9px;">'
+          + '<div><div class="scai-remote-lbl">1. เลือกโหมดการทำงาน</div>'
+          + '<div class="scai-remote-pills" style="margin-top:5px;">'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'live' ? 'active' : '') + '" data-scai="remote-mode" data-mode="live">📡 ดูสด + กรอบ AI</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'playback' ? 'active' : '') + '" data-scai="remote-mode" data-mode="playback">⏪ สแกนย้อนหลัง</button>'
+          + '<button type="button" class="scai-remote-pill ' + (remoteMode === 'test' ? 'active' : '') + '" data-scai="remote-mode" data-mode="test">📸 ภาพสด 1 เฟรม</button>'
+          + '</div></div>';
+
+        if (remoteMode === 'playback') {
+          html += '<div><div class="scai-remote-lbl">2. ช่วงเวลาย้อนหลัง</div>'
+            + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;align-items:center;">'
+            + '<input type="date" data-scai="remote-date" class="scai-input" value="' + escapeHtml(remoteDate) + '" style="min-height:31px;width:136px;">'
+            + '<input type="time" data-scai="remote-start" class="scai-input" value="' + escapeHtml(remoteStart) + '" style="min-height:31px;width:96px;">'
+            + '<span style="font-size:12px;color:var(--muted);">ถึง</span>'
+            + '<input type="time" data-scai="remote-end" class="scai-input" value="' + escapeHtml(remoteEnd) + '" style="min-height:31px;width:96px;">'
+            + '</div></div>';
+        }
+
+        html += '<div><div class="scai-remote-lbl">' + (remoteMode === 'playback' ? '3.' : '2.') + ' เลือกกล้องที่ให้ AI ดู</div>';
+        if (remoteMode !== 'test') {
+          html += '<div class="scai-remote-pills" style="margin-top:5px;">'
+            + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'one' ? 'active' : '') + '" data-scai="remote-preset" data-preset="one">1 กล้อง (เร็วสุด)</button>'
+            + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'hybrid' ? 'active' : '') + '" data-scai="remote-preset" data-preset="hybrid">4 กล้องผสม</button>'
+            + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'plate' ? 'active' : '') + '" data-scai="remote-preset" data-preset="plate">3 กล้องป้าย</button>'
+            + '<button type="button" class="scai-remote-pill ' + (remotePreset === 'all' ? 'active' : '') + '" data-scai="remote-preset" data-preset="all">ครบ 18 กล้อง</button>'
+            + '</div>';
+        }
+        if (remoteMode === 'test' || remotePreset === 'one') {
+          html += '<select data-scai="remote-cam" class="scai-input" style="margin-top:6px;width:100%;min-height:33px;">'
+            + CAMERAS.map(function (c) {
+                return '<option value="' + escapeHtml(c.id) + '" ' + (remoteCam === c.id ? 'selected' : '') + '>D' + c.ch + ' · ' + escapeHtml(c.id) + ' (' + escapeHtml(c.zone) + ' · ' + escapeHtml(c.label) + ')</option>';
+              }).join('')
+            + '</select>';
+        }
+        html += '</div></div>';
+
+        html += '<div style="display:flex;flex-direction:column;gap:7px;padding-top:8px;border-top:1px solid var(--line);">'
+          + '<div style="display:flex;flex-wrap:wrap;gap:7px;">'
+          + '<button type="button" class="scai-btn primary" data-scai="remote-start-btn" style="flex:1;" ' + (cmdSending ? 'disabled' : '') + '>'
+          + (cmdSending ? '⏳ กำลังส่งคำสั่ง…' : (remoteMode === 'test' ? '📸 ดึงภาพสดจากกล้องนี้' : '▶ สั่งเครื่องกล้องเริ่มทำงาน'))
+          + '</button>'
+          + '<button type="button" class="scai-btn danger" data-scai="remote-stop-btn" ' + (cmdSending ? 'disabled' : '') + '>⏹ หยุด</button>'
+          + '</div>'
+          + '<div style="font-size:11.5px;color:var(--muted);">'
+          + (agentCommand && cmdAgeSec < 300
+            ? (cmdAcked
+              ? '<span style="color:var(--ok);font-weight:600;">✓ เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' รับคำสั่งล่าสุดแล้ว</span>'
+              : '<span style="color:var(--accent);font-weight:600;">⏳ ส่งคำสั่งแล้ว รอเครื่องกล้องรับภายใน ~4 วินาที…</span>')
+            : (agOnline
+              ? '<span style="color:var(--ok);">● เครื่อง ' + escapeHtml((ag && ag.host) || 'กล้อง') + ' ออนไลน์พร้อมรับคำสั่งทันที</span>'
+              : '<span>💡 เปิดแอป <b>START_SOC_AI (v4)</b> ค้างไว้ที่เครื่องกล้องเพื่อให้รับคำสั่งจากเว็บได้ตลอด</span>'))
+          + '</div></div></div></div></section>';
       }
 
       /* 2. Dedicated Detail Monitor Screen + Detection Timeline */
@@ -823,7 +1011,19 @@
       html += '</section>';
 
       /* Fullscreen Dual-Photo Lightbox Modal (Clean White Theme) */
-      if (lightboxEv) {
+      if (liveLightbox && liveFrame && liveFrame.img) {
+        html += '<div class="scai-modal-bg" data-scai="close-modal">'
+          + '<div class="scai-modal" data-scai="modal-box">'
+          + '<div class="scai-panel-head">'
+          + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">'
+          + '<b style="font-size:14.5px;color:var(--accent);">📡 ภาพสดจากกล้อง NVR6 · ' + escapeHtml(liveFrame.cam || '') + '</b>'
+          + '<span style="font-size:12.5px;color:var(--muted);">🕒 ' + escapeHtml(formatTime(liveFrame.capturedAt)) + ' น. · 🚗 รถ ' + (liveFrame.cars || 0) + ' คัน · 🚶 คน ' + (liveFrame.persons || 0) + ' คน</span>'
+          + '</div>'
+          + '<button type="button" class="scai-btn" data-scai="close-modal">✕ ปิด</button>'
+          + '</div>'
+          + '<img src="' + escapeHtml(liveFrame.img) + '" style="width:100%;max-height:76vh;object-fit:contain;border-radius:12px;border:1px solid var(--line-2);background:#0f172a;">'
+          + '</div></div>';
+      } else if (lightboxEv) {
         html += '<div class="scai-modal-bg" data-scai="close-modal">'
           + '<div class="scai-modal" data-scai="modal-box">'
           + '<div class="scai-panel-head">'
@@ -941,12 +1141,36 @@
         btn.addEventListener('click', function (e) { e.stopPropagation(); selectEventRow(btn.getAttribute('data-id')); });
       });
 
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-mode"]'), function (b) {
+        b.addEventListener('click', function () { remoteMode = b.getAttribute('data-mode') || 'live'; render(); });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="remote-preset"]'), function (b) {
+        b.addEventListener('click', function () { remotePreset = b.getAttribute('data-preset') || 'one'; render(); });
+      });
+      var remCamSel = container.querySelector('[data-scai="remote-cam"]');
+      if (remCamSel) remCamSel.addEventListener('change', function () { remoteCam = remCamSel.value; });
+      var remDateIn = container.querySelector('[data-scai="remote-date"]');
+      if (remDateIn) remDateIn.addEventListener('change', function () { remoteDate = remDateIn.value; });
+      var remStartIn = container.querySelector('[data-scai="remote-start"]');
+      if (remStartIn) remStartIn.addEventListener('change', function () { remoteStart = remStartIn.value; });
+      var remEndIn = container.querySelector('[data-scai="remote-end"]');
+      if (remEndIn) remEndIn.addEventListener('change', function () { remoteEnd = remEndIn.value; });
+      var remStartBtn = container.querySelector('[data-scai="remote-start-btn"]');
+      if (remStartBtn) remStartBtn.addEventListener('click', function () {
+        sendRemoteCommand(remoteMode === 'test' ? 'snapshot' : 'start');
+      });
+      var remStopBtn = container.querySelector('[data-scai="remote-stop-btn"]');
+      if (remStopBtn) remStopBtn.addEventListener('click', function () { sendRemoteCommand('stop'); });
+      Array.prototype.forEach.call(container.querySelectorAll('[data-scai="zoom-live"]'), function (b) {
+        b.addEventListener('click', function () { if (liveFrame && liveFrame.img) { liveLightbox = true; render(); } });
+      });
+
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="zoom-ev"]'), function (b) {
         b.addEventListener('click', function () { lightboxEv = findEv(b.getAttribute('data-id')); render(); });
       });
       Array.prototype.forEach.call(container.querySelectorAll('[data-scai="close-modal"]'), function (b) {
         b.addEventListener('click', function (e) {
-          if (e.target === b || b.tagName === 'BUTTON') { lightboxEv = null; render(); }
+          if (e.target === b || b.tagName === 'BUTTON') { lightboxEv = null; liveLightbox = false; render(); }
         });
       });
 
@@ -1016,16 +1240,26 @@
     render();
     loadEvents(false);
     var pollTimer = setInterval(function () {
-      if (destroyed || demoMode || editingId || lightboxEv) return;
+      if (destroyed || demoMode || editingId || lightboxEv || liveLightbox) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       loadEvents(true);
     }, 12000);
+    var livePollTimer = setInterval(function () {
+      if (destroyed || demoMode) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      var st = agentStatus && agentStatus.state;
+      var recentlySent = (Date.now() - lastCmdSentAt) < 45000;
+      if (st === 'running' || st === 'installing' || recentlySent) {
+        pollLiveStatus();
+      }
+    }, 3000);
 
     return {
       refresh: function () { loadEvents(false); },
       destroy: function () {
         destroyed = true;
         clearInterval(pollTimer);
+        clearInterval(livePollTimer);
         container.innerHTML = '';
       }
     };
@@ -1040,6 +1274,7 @@
     enrichEvents: enrichEvents,
     computeStats: computeStats,
     filterEvents: filterEvents,
+    resolveRemoteCameras: resolveRemoteCameras,
     buildSampleEvents: buildSampleEvents,
     buildAgentSnippet: buildAgentSnippet,
     mount: mount

@@ -14,6 +14,8 @@ const SUPABASE_URL = 'https://mxlrxivnwtxtiloifksr.supabase.co';
 const PUBLISHABLE = 'sb_publishable_9_W9xONvn3Gw89F4V_QPZw_mOmoGIF2';
 const PREFIX = 'cctv-ai/events/';
 const AGENT_STATUS_PATH = 'cctv-ai/agent-status.json';
+const AGENT_CMD_PATH = 'cctv-ai/agent-cmd.json';
+const AGENT_FRAME_PATH = 'cctv-ai/agent-frame.json';
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_IMG_CHARS = 450 * 1024; /* ~330 KB JPEG base64 cap per frame */
 
@@ -36,6 +38,35 @@ function cleanImg(raw) {
   if (!s) return '';
   if (!s.startsWith('data:image/') && !s.startsWith('https://')) return '';
   return s.length <= MAX_IMG_CHARS ? s : '';
+}
+
+function cleanCameras(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    const c = String(item || '').trim().toUpperCase();
+    if (/^FD-OD-\d+-\d+$/.test(c) && !out.includes(c)) out.push(c);
+    if (out.length >= 18) break;
+  }
+  return out;
+}
+
+function normalizeCommand(raw) {
+  const c = raw && typeof raw === 'object' ? raw : {};
+  const op = ['start', 'stop', 'snapshot'].includes(c.op) ? c.op : 'start';
+  const mode = ['live', 'playback', 'test'].includes(c.mode) ? c.mode : 'live';
+  const workers = Math.max(1, Math.min(6, Math.round(Number(c.workers) || 2)));
+  return {
+    id: sanitizeId(c.id || ('cmd_' + Date.now().toString(36))),
+    op,
+    mode,
+    date: sanitizeDate(c.date) || '',
+    startTime: cleanStr(c.startTime, 12),
+    endTime: cleanStr(c.endTime, 12),
+    cameras: cleanCameras(c.cameras),
+    workers,
+    createdAt: Date.now()
+  };
 }
 
 function normalizeEvent(raw) {
@@ -152,13 +183,42 @@ async function handleAction(body, headers, env, deps) {
 
     live.sort((a, b) => new Date(b.uploadedAt || 0).getTime() - new Date(a.uploadedAt || 0).getTime());
     const slice = live.slice(0, 120);
-    const [eventsRaw, agentStatus] = await Promise.all([
+    const [eventsRaw, agentStatus, agentCommand, liveFrame] = await Promise.all([
       Promise.all(slice.map((b) => readBlobJson(b.pathname, token, deps))),
-      readBlobJson(AGENT_STATUS_PATH, token, deps)
+      readBlobJson(AGENT_STATUS_PATH, token, deps),
+      readBlobJson(AGENT_CMD_PATH, token, deps),
+      readBlobJson(AGENT_FRAME_PATH, token, deps)
     ]);
     const events = eventsRaw.filter(Boolean);
     events.sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0));
-    return { status: 200, body: { ok: true, events, count: events.length, agentStatus: agentStatus || null } };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        events,
+        count: events.length,
+        agentStatus: agentStatus || null,
+        agentCommand: agentCommand || null,
+        liveFrame: liveFrame || null
+      }
+    };
+  }
+
+  if (action === 'live_status') {
+    const [agentStatus, agentCommand, liveFrame] = await Promise.all([
+      readBlobJson(AGENT_STATUS_PATH, token, deps),
+      readBlobJson(AGENT_CMD_PATH, token, deps),
+      readBlobJson(AGENT_FRAME_PATH, token, deps)
+    ]);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        agentStatus: agentStatus || null,
+        agentCommand: agentCommand || null,
+        liveFrame: liveFrame || null
+      }
+    };
   }
 
   if (action === 'heartbeat') {
@@ -176,16 +236,64 @@ async function handleAction(body, headers, env, deps) {
       device: cleanStr(s.device, 32),
       host: cleanStr(s.host, 48),
       message: cleanStr(s.message, 220),
+      lastCmdId: cleanStr(s.lastCmdId, 48),
+      cameras: cleanCameras(s.cameras),
       updatedAt: Date.now()
     };
-    await putFn(AGENT_STATUS_PATH, JSON.stringify(agentStatus), {
+    const writes = [
+      putFn(AGENT_STATUS_PATH, JSON.stringify(agentStatus), {
+        access: 'private',
+        allowOverwrite: true,
+        addRandomSuffix: false,
+        contentType: 'application/json',
+        token
+      })
+    ];
+    let liveFrame = null;
+    const previewImg = cleanImg(s.previewImg);
+    if (previewImg) {
+      liveFrame = {
+        img: previewImg,
+        cam: cleanStr(s.previewCam || s.currentCam, 48),
+        mode: cleanStr(s.mode, 24),
+        capturedAt: Number(s.previewAt) || Date.now(),
+        cars: Math.max(0, Math.round(Number(s.cars) || 0)),
+        persons: Math.max(0, Math.round(Number(s.persons) || 0)),
+        message: cleanStr(s.message, 180),
+        updatedAt: Date.now()
+      };
+      writes.push(
+        putFn(AGENT_FRAME_PATH, JSON.stringify(liveFrame), {
+          access: 'private',
+          allowOverwrite: true,
+          addRandomSuffix: false,
+          contentType: 'application/json',
+          token
+        })
+      );
+    }
+    await Promise.all(writes);
+    return { status: 200, body: { ok: true, agentStatus, liveFrame } };
+  }
+
+  if (action === 'command') {
+    if (auth.kind !== 'user') {
+      return { status: 403, body: { error: 'เฉพาะผู้ใช้ Admin Console เท่านั้นที่สั่งงานเครื่องกล้องได้' } };
+    }
+    const command = normalizeCommand(body && body.command);
+    await putFn(AGENT_CMD_PATH, JSON.stringify(command), {
       access: 'private',
       allowOverwrite: true,
       addRandomSuffix: false,
       contentType: 'application/json',
       token
     });
-    return { status: 200, body: { ok: true, agentStatus } };
+    return { status: 200, body: { ok: true, command } };
+  }
+
+  if (action === 'poll_command') {
+    const command = await readBlobJson(AGENT_CMD_PATH, token, deps);
+    return { status: 200, body: { ok: true, command: command || null } };
   }
 
   if (action === 'ingest') {

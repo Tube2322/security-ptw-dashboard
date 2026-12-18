@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import scrolledtext
@@ -81,7 +82,7 @@ def load_config_safe():
         return None, f"อ่าน config.json ไม่ได้: {ex}"
 
 
-def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", message=""):
+def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", message="", last_cmd_id="", total_cams=18):
     if not cfg:
         return
     api_url = str(cfg.get("api_url") or "").strip()
@@ -98,10 +99,11 @@ def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", messa
             "endTime": end_t,
             "currentCam": "",
             "doneCams": 0,
-            "totalCams": 18,
+            "totalCams": int(total_cams or 18),
             "eventsFound": 0,
             "device": "Launcher",
             "host": HOST_NAME,
+            "lastCmdId": str(last_cmd_id or "")[:48],
             "message": str(message)[:200],
         },
     }).encode("utf-8")
@@ -113,6 +115,57 @@ def send_heartbeat(cfg, state, mode="", date_str="", start_t="", end_t="", messa
         pass
 
 
+def poll_remote_command(cfg):
+    if not cfg:
+        return None
+    api_url = str(cfg.get("api_url") or "").strip()
+    api_key = str(cfg.get("cctv_ai_key") or "").strip()
+    if not api_url or not api_key:
+        return None
+    body = json.dumps({"action": "poll_command"}).encode("utf-8")
+    req = urlreq.Request(api_url, data=body, headers={"Content-Type": "application/json", "x-cctv-key": api_key}, method="POST")
+    try:
+        with urlreq.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            return data.get("command")
+    except Exception:
+        return None
+
+
+def startup_vbs_path():
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return ""
+    return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "SOC_CCTV_AI_Startup.vbs")
+
+
+def is_autostart_enabled():
+    p = startup_vbs_path()
+    return bool(p and os.path.exists(p))
+
+
+def set_autostart(enabled):
+    p = startup_vbs_path()
+    if not p:
+        return False, "ไม่พบโฟลเดอร์ Startup ของ Windows"
+    if not enabled:
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+            return True, "ปิดเปิดอัตโนมัติเมื่อเปิดเครื่องแล้ว"
+        except Exception as ex:
+            return False, f"ลบ Startup ไม่สำเร็จ: {ex}"
+    bat_path = os.path.join(BASE_DIR, "START_SOC_AI.bat").replace('"', '""')
+    vbs = f'Set sh = CreateObject("WScript.Shell")\nsh.Run """{bat_path}""", 1, False\n'
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(vbs)
+        return True, "เปิดอัตโนมัติเมื่อเปิดเครื่อง Windows แล้ว (ครั้งหน้าเปิดคอมจะเชื่อมเว็บเองทันที)"
+    except Exception as ex:
+        return False, f"ตั้ง Startup ไม่สำเร็จ: {ex}"
+
+
 class SocAiApp:
     def __init__(self, root):
         self.root = root
@@ -121,12 +174,22 @@ class SocAiApp:
         self.root.configure(bg="#07111c")
         self.proc = None
         self.running = False
+        self.closing = False
+        self.handled_cmds = set()
+        self.last_cmd_id = ""
+        self.job_lock = threading.Lock()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # Header
         hdr = tk.Frame(root, bg="#0b1a2b", padx=14, pady=12)
         hdr.pack(fill="x")
-        tk.Label(hdr, text="SOC AI Vision · ตัวรันกล้อง NVR6 (18 กล้อง · 0 โทเค้น)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 13, "bold")).pack(anchor="w")
-        self.status_lbl = tk.Label(hdr, text="สถานะ: พร้อมทำงาน — กดปุ่มสีฟ้าด้านล่างเพื่อเริ่มอัตโนมัติ", bg="#0b1a2b", fg="#38bdf8", font=("Segoe UI", 10))
+        hdr_top = tk.Frame(hdr, bg="#0b1a2b")
+        hdr_top.pack(fill="x")
+        tk.Label(hdr_top, text="SOC AI Vision · ตัวรันกล้อง NVR6 (18 กล้อง · รีโมตจากเว็บได้)", bg="#0b1a2b", fg="#e2f3ff", font=("Segoe UI", 13, "bold")).pack(side="left", anchor="w")
+        self.btn_auto = tk.Button(hdr_top, text="", command=self.toggle_autostart, bg="#1e293b", fg="#e2e8f0", activebackground="#334155", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold"), cursor="hand2")
+        self.btn_auto.pack(side="right")
+        self._refresh_autostart_btn()
+        self.status_lbl = tk.Label(hdr, text="สถานะ: พร้อมรับคำสั่งจากเว็บ ฟีเจอร์CCTV (ออนไลน์อัตโนมัติ)", bg="#0b1a2b", fg="#38bdf8", font=("Segoe UI", 10))
         self.status_lbl.pack(anchor="w", pady=(4, 0))
 
         # Date & Time Row
@@ -168,8 +231,79 @@ class SocAiApp:
             self.set_status(err, "#f87171")
         else:
             api_ok = bool(cfg.get("api_url") and cfg.get("cctv_ai_key"))
-            self.log(f"[READY] โหลด config.json สำเร็จ · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บฟีเจอร์CCTV: {'พร้อมส่งเรียลไทม์' if api_ok else 'ยังไม่ใส่คีย์'}")
-            self.log("[INFO] กดปุ่มสีฟ้าเพื่อติดตั้งไลบรารี (ถ้ายังไม่มี) และเริ่มสแกนทันที — ดูสถานะบนเว็บ ฟีเจอร์CCTV ได้เลย")
+            self.log(f"[READY] โหลด config.json สำเร็จ · NVR: {cfg.get('nvr_ip')} · เชื่อมเว็บฟีเจอร์CCTV: {'ออนไลน์พร้อมรับคำสั่งจากเว็บ' if api_ok else 'ยังไม่ใส่คีย์'}")
+            self.log("[INFO] เปิดหน้าต่างนี้ทิ้งไว้ได้เลย — สั่งดูภาพสด สแกนย้อนหลัง หรือเลือกกล้องจากหน้าเว็บ ฟีเจอร์CCTV ได้ทันที")
+            if api_ok:
+                threading.Thread(target=self._remote_control_loop, daemon=True).start()
+
+    def _refresh_autostart_btn(self):
+        on = is_autostart_enabled()
+        self.btn_auto.config(
+            text="⚡ เปิดอัตโนมัติเมื่อเปิดเครื่อง: เปิดอยู่" if on else "⚡ เปิดอัตโนมัติเมื่อเปิดเครื่อง: ปิด",
+            bg="#065f46" if on else "#1e293b",
+            fg="#ecfdf5" if on else "#cbd5e1",
+        )
+
+    def toggle_autostart(self):
+        ok, msg = set_autostart(not is_autostart_enabled())
+        self._refresh_autostart_btn()
+        self.log(f"[STARTUP] {msg}")
+        self.set_status(msg, "#34d399" if ok else "#f87171")
+
+    def on_close(self):
+        self.closing = True
+        self.stop_job()
+        self.root.destroy()
+
+    def _remote_control_loop(self):
+        first_poll = True
+        last_standby_hb = 0.0
+        while not self.closing:
+            cfg, err = load_config_safe()
+            if err or not cfg:
+                time.sleep(5)
+                continue
+            now = time.time()
+            if not self.running and (now - last_standby_hb) >= 25.0:
+                last_standby_hb = now
+                send_heartbeat(
+                    cfg, "standby", "", self.date_var.get().strip(), self.start_var.get().strip(), self.end_var.get().strip(),
+                    "เครื่องกล้องออนไลน์ พร้อมรับคำสั่งจากเว็บ ฟีเจอร์CCTV", last_cmd_id=self.last_cmd_id,
+                )
+            cmd = poll_remote_command(cfg)
+            if isinstance(cmd, dict) and cmd.get("id"):
+                cid = str(cmd["id"])
+                created_ms = float(cmd.get("createdAt") or 0)
+                age_sec = (time.time() * 1000.0 - created_ms) / 1000.0 if created_ms else 9999.0
+                if first_poll and age_sec > 60.0:
+                    self.handled_cmds.add(cid)
+                elif cid not in self.handled_cmds:
+                    self.handled_cmds.add(cid)
+                    self.last_cmd_id = cid
+                    op = str(cmd.get("op") or "start")
+                    mode = str(cmd.get("mode") or ("test" if op == "snapshot" else "live"))
+                    cams = cmd.get("cameras") if isinstance(cmd.get("cameras"), list) else []
+                    workers = int(cmd.get("workers") or 2)
+                    self.log(f"[REMOTE] รับคำสั่งจากเว็บ: {op.upper()} mode={mode} cams={','.join(cams) if cams else 'ALL 18'}")
+                    if op == "stop":
+                        self.stop_job(remote=True, cmd_id=cid)
+                        last_standby_hb = time.time()
+                    else:
+                        if self.running:
+                            self.stop_job(remote=True, cmd_id=cid)
+                            for _ in range(40):
+                                if not self.running:
+                                    break
+                                time.sleep(0.1)
+                        if cmd.get("date"):
+                            self.root.after(0, lambda v=str(cmd["date"]): self.date_var.set(v))
+                        if cmd.get("startTime"):
+                            self.root.after(0, lambda v=str(cmd["startTime"]): self.start_var.set(v))
+                        if cmd.get("endTime"):
+                            self.root.after(0, lambda v=str(cmd["endTime"]): self.end_var.set(v))
+                        self.root.after(0, lambda m=mode, cs=cams, w=workers, ci=cid, dt=str(cmd.get("date") or ""), st=str(cmd.get("startTime") or ""), en=str(cmd.get("endTime") or ""): self.start_job(m, cameras=cs, workers=w, cmd_id=ci, date_override=dt, start_override=st, end_override=en))
+            first_poll = False
+            time.sleep(4.0)
 
     def log(self, text):
         def _append():
@@ -188,17 +322,22 @@ class SocAiApp:
             self.btn_stop.config(state="normal" if busy else "disabled")
         self.root.after(0, _upd)
 
-    def start_job(self, mode):
-        if self.running:
-            return
-        cfg, err = load_config_safe()
-        if err:
-            self.log(f"[ERROR] {err}")
-            self.set_status(err, "#f87171")
-            return
-        self.running = True
-        self.set_buttons(True)
-        threading.Thread(target=self._worker, args=(cfg, mode), daemon=True).start()
+    def start_job(self, mode, cameras=None, workers=3, cmd_id="", date_override="", start_override="", end_override=""):
+        with self.job_lock:
+            if self.running:
+                return
+            cfg, err = load_config_safe()
+            if err:
+                self.log(f"[ERROR] {err}")
+                self.set_status(err, "#f87171")
+                return
+            self.running = True
+            self.set_buttons(True)
+            threading.Thread(
+                target=self._worker,
+                args=(cfg, mode, list(cameras or []), int(workers or 3), str(cmd_id or ""), date_override, start_override, end_override),
+                daemon=True,
+            ).start()
 
     def _run_cmd(self, cmd):
         env = os.environ.copy()
@@ -258,16 +397,18 @@ class SocAiApp:
             pass
         return [pip_name for _, pip_name in REQUIRED_PKGS]
 
-    def _worker(self, cfg, mode):
-        date_str = self.date_var.get().strip() or datetime.now().strftime("%Y-%m-%d")
-        start_t = self.start_var.get().strip() or "06:00"
-        end_t = self.end_var.get().strip() or "08:00"
+    def _worker(self, cfg, mode, cameras=None, workers=3, cmd_id="", date_override="", start_override="", end_override=""):
+        date_str = (date_override or self.date_var.get()).strip() or datetime.now().strftime("%Y-%m-%d")
+        start_t = (start_override or self.start_var.get()).strip() or "06:00"
+        end_t = (end_override or self.end_var.get()).strip() or "08:00"
+        cam_list = list(cameras or [])
+        total_cams = 1 if mode == "test" else (len(cam_list) if cam_list else 18)
         try:
             py_exe = self.ensure_python_312(cfg, mode, date_str, start_t, end_t)
             if not py_exe:
                 err_msg = "ต้องใช้ Python 3.12 (เปิด cmd พิมพ์: py install 3.12)"
                 self.set_status(err_msg, "#f87171")
-                send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg)
+                send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg, last_cmd_id=cmd_id, total_cams=total_cams)
                 return
 
             if not self.running:
@@ -278,7 +419,7 @@ class SocAiApp:
                 msg = f"กำลังติดตั้งไลบรารี AI บน Python 3.12 ({', '.join(missing)})... รอประมาณ 1-3 นาที"
                 self.set_status(msg, "#fbbf24")
                 self.log("[INSTALL] " + msg)
-                send_heartbeat(cfg, "installing", mode, date_str, start_t, end_t, msg)
+                send_heartbeat(cfg, "installing", mode, date_str, start_t, end_t, msg, last_cmd_id=cmd_id, total_cams=total_cams)
                 # Ensure pip exists inside py_exe
                 chk_pip = subprocess.run([py_exe, "-m", "pip", "--version"], capture_output=True, text=True, creationflags=NO_WIN)
                 if chk_pip.returncode != 0:
@@ -287,47 +428,61 @@ class SocAiApp:
                 if rc != 0:
                     err_msg = f"ติดตั้งไลบรารีไม่สำเร็จ: {last_line}"
                     self.set_status(err_msg, "#f87171")
-                    send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg)
+                    send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg, last_cmd_id=cmd_id, total_cams=total_cams)
                     return
 
             if not self.running:
                 return
 
-            mode_txt = "ทดสอบ 1 กล้อง D16" if mode == "test" else ("ย้อนหลัง " + date_str + " " + start_t + "-" + end_t if mode == "playback" else "ดูสด 18 กล้อง")
+            cam_txt = (",".join(cam_list) if len(cam_list) <= 2 else f"{len(cam_list)} กล้อง") if cam_list else "18 กล้อง"
+            mode_txt = f"ดึงภาพสด ({cam_txt})" if mode == "test" else ("ย้อนหลัง " + date_str + " " + start_t + "-" + end_t + f" ({cam_txt})" if mode == "playback" else f"ดูสด AI ({cam_txt})")
             run_msg = f"กำลังรัน AI โหมด{mode_txt}..."
             self.set_status(run_msg, "#34d399")
             self.log("[RUN] " + run_msg)
-            send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg)
+            send_heartbeat(cfg, "running", mode, date_str, start_t, end_t, run_msg, last_cmd_id=cmd_id, total_cams=total_cams)
 
-            cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", "3"]
+            cmd = [py_exe, "-u", AGENT_SCRIPT, "--config", CONFIG_PATH, "--mode", mode, "--date", date_str, "--start", start_t, "--end", end_t, "--workers", str(max(1, min(6, workers)))]
+            if cam_list:
+                cmd += ["--cameras", ",".join(cam_list)]
+            if cmd_id:
+                cmd += ["--cmd-id", cmd_id]
             rc, last_line = self._run_cmd(cmd)
             if not self.running:
-                self.set_status("หยุดการทำงานแล้ว", "#fbbf24")
-                send_heartbeat(cfg, "stopped", mode, date_str, start_t, end_t, "ผู้ใช้กดหยุดการทำงาน")
+                self.set_status("หยุดการทำงานแล้ว — พร้อมรับคำสั่งใหม่จากเว็บ", "#fbbf24")
+                send_heartbeat(cfg, "standby", mode, date_str, start_t, end_t, "หยุดการทำงานแล้ว พร้อมรับคำสั่งใหม่", last_cmd_id=cmd_id or self.last_cmd_id, total_cams=total_cams)
             elif rc == 0:
                 self.set_status("เสร็จสมบูรณ์ — ดูผลทั้งหมดที่หน้า ฟีเจอร์CCTV บนเว็บได้เลย", "#34d399")
             else:
                 err_msg = f"หยุดเพราะ error (code {rc}): {last_line}"
                 self.set_status(err_msg, "#f87171")
-                send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg)
+                send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg, last_cmd_id=cmd_id, total_cams=total_cams)
         except Exception as ex:
             err_msg = f"เกิดข้อผิดพลาด: {ex}"
             self.log("[ERROR] " + err_msg)
             self.set_status(err_msg, "#f87171")
-            send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg)
+            send_heartbeat(cfg, "error", mode, date_str, start_t, end_t, err_msg, last_cmd_id=cmd_id, total_cams=total_cams)
         finally:
             self.running = False
             self.set_buttons(False)
 
-    def stop_job(self):
+    def stop_job(self, remote=False, cmd_id=""):
         self.running = False
-        if self.proc:
+        p = self.proc
+        if p:
             try:
-                self.proc.terminate()
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
             except Exception:
                 pass
-        self.log("[STOP] กำลังหยุดการทำงาน...")
+        self.log("[STOP] กำลังหยุดการทำงาน..." if not remote else "[REMOTE] หยุดการทำงานตามคำสั่งจากหน้าเว็บ")
         self.set_status("กำลังหยุด...", "#fbbf24")
+        if remote:
+            cfg, _ = load_config_safe()
+            if cfg:
+                send_heartbeat(cfg, "standby", "", self.date_var.get().strip(), self.start_var.get().strip(), self.end_var.get().strip(), "หยุดการทำงานตามคำสั่งเว็บแล้ว พร้อมรับคำสั่งใหม่", last_cmd_id=cmd_id)
 
 
 if __name__ == "__main__":
