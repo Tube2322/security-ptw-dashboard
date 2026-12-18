@@ -76,7 +76,7 @@ function cleanJourneys(raw) {
 
 function normalizeCommand(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
-  const op = ['start', 'stop', 'snapshot'].includes(c.op) ? c.op : 'start';
+  const op = ['start', 'stop', 'snapshot', 'update'].includes(c.op) ? c.op : 'start';
   const mode = ['live', 'playback', 'test'].includes(c.mode) ? c.mode : 'live';
   const mission = ['plate_person', 'plate_only', 'person_only'].includes(c.mission) ? c.mission : 'plate_person';
   const workers = Math.max(1, Math.min(6, Math.round(Number(c.workers) || 2)));
@@ -295,6 +295,7 @@ async function handleAction(body, headers, env, deps) {
       eventsFound: Math.max(0, Math.round(Number(s.eventsFound) || 0)),
       device: cleanStr(s.device, 32),
       host: cleanStr(s.host, 48),
+      agentVersion: cleanStr(s.agentVersion, 16),
       message: cleanStr(s.message, 220),
       lastCmdId: cleanStr(s.lastCmdId, 48),
       cameras: cleanCameras(s.cameras),
