@@ -36,9 +36,9 @@ begin
   if not public.is_admin() then return null; end if;
   select * into cur from public.usage_snapshots order by at desc limit 1;
   select * into prev from public.usage_snapshots where at <= cur.at - interval '23 hours' order by at desc limit 1;
-  if cur.at is null or prev.at is null then return json_build_object('day_calls', null, 'limit', 20000); end if;
+  if cur.at is null or prev.at is null then return json_build_object('day_calls', null, 'limit', 40000); end if;
   day_calls := case when cur.api_calls >= prev.api_calls then cur.api_calls - prev.api_calls else cur.api_calls end;
-  return json_build_object('day_calls', day_calls, 'limit', 20000, 'at', cur.at);
+  return json_build_object('day_calls', day_calls, 'limit', 40000, 'at', cur.at);
 end $$;
 revoke all on function public.usage_status() from public, anon;
 grant execute on function public.usage_status() to authenticated;

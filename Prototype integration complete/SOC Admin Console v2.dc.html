@@ -3793,9 +3793,11 @@ class Component extends DCLogic {
       this._unsubProfile = core.auth.subscribeProfile(() => {
         this.setState(s => ({ rev: s.rev + 1 }));
         /* once per session, admins only: warn before Supabase's quota suspends the org */
+        /* shortcut: client floor 40k while rolling 24h recovers after removing SOC Vision AI, lower back to 20k once daily calls settle */
         if (core.auth.isAdmin() && !this._usageChecked) { this._usageChecked = true;
-          core.usageStatus().then(u => { if (u && u.day_calls != null && u.day_calls > u.limit)
-            this.setState({ usageWarn: 'ระบบเรียกฐานข้อมูลถี่ผิดปกติ: 24 ชม. ล่าสุด ' + u.day_calls.toLocaleString() + ' ครั้ง (เกณฑ์ ' + u.limit.toLocaleString() + ') เสี่ยงเกินโควต้า Supabase จนระบบถูกระงับ ตรวจหน้า Usage ใน Supabase และแจ้งผู้พัฒนา' }); }); }
+          core.usageStatus().then(u => { const limit = Math.max(Number(u && u.limit) || 0, 40000);
+            if (u && u.day_calls != null && u.day_calls > limit)
+            this.setState({ usageWarn: 'ระบบเรียกฐานข้อมูลถี่ผิดปกติ: 24 ชม. ล่าสุด ' + u.day_calls.toLocaleString() + ' ครั้ง (เกณฑ์ ' + limit.toLocaleString() + ') เสี่ยงเกินโควต้า Supabase จนระบบถูกระงับ ตรวจหน้า Usage ใน Supabase และแจ้งผู้พัฒนา' }); }); }
       });
     }
     this._resize = () => {
