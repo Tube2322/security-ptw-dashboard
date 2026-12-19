@@ -239,6 +239,11 @@
   }
 
   async function uploadFileToBlob(file, tokenInfo, onProgress, abortRef) {
+    if (tokenInfo && tokenInfo.provider === 'cf-kv' && tokenInfo.uploadUrl) {
+      return xhrRequest('PUT', tokenInfo.uploadUrl, { 'Content-Type': file.type || 'application/octet-stream' }, file, function (loaded) {
+        if (onProgress) onProgress(loaded, file.size);
+      }, abortRef);
+    }
     var apiUrl = tokenInfo.apiUrl || 'https://vercel.com/api/blob';
     var pathname = tokenInfo.pathname;
     var storeId = tokenInfo.storeId || '';
@@ -355,6 +360,8 @@
     var peers = [];
     var files = [];
     var totalBytes = 0;
+    var provider = 'vercel-blob';
+    var maxFileBytes = MAX_FILE_BYTES;
     var loadingList = false;
     var apiError = '';
     var uploads = []; // [{ id, name, size, loaded, percent, speedBps, etaText, state, note, abortRef }]
@@ -377,6 +384,8 @@
         peers: peers.slice(),
         files: files.slice(),
         totalBytes: totalBytes,
+        provider: provider,
+        maxFileBytes: maxFileBytes,
         loadingList: loadingList,
         apiError: apiError,
         uploads: uploads.slice(),
@@ -438,6 +447,8 @@
         if (destroyed) return;
         files = Array.isArray(data.files) ? data.files : [];
         totalBytes = Number(data.totalBytes) || 0;
+        if (data.provider) provider = String(data.provider);
+        if (Number(data.maxFileBytes) > 0) maxFileBytes = Number(data.maxFileBytes);
         apiError = '';
       } catch (err) {
         if (destroyed) return;
@@ -456,10 +467,11 @@
       }
 
       var errors = [];
+      var activeMax = maxFileBytes || MAX_FILE_BYTES;
       for (var i = 0; i < list.length; i++) {
         var f = list[i];
         if (f.size <= 0) { errors.push(f.name + ': ไฟล์ว่าง (0 B)'); continue; }
-        if (f.size > MAX_FILE_BYTES) { errors.push(f.name + ': ขนาดเกิน 1 GB'); continue; }
+        if (f.size > activeMax) { errors.push(f.name + ': ขนาดเกิน ' + formatBytes(activeMax)); continue; }
         startSingleUpload(f, noteText, groupText);
       }
       if (errors.length) return { error: errors.join(' · ') };
@@ -499,7 +511,9 @@
           });
           if (abortRef.aborted || destroyed) return;
           up.startedAt = Date.now();
-          up.note = file.size > MULTIPART_THRESHOLD ? 'กำลังอัปโหลดแบบแบ่งส่วน (ข้ามเน็ตเสถียร)…' : 'กำลังอัปโหลดฝากไว้ชั่วคราว…';
+          up.note = tokenInfo && tokenInfo.provider === 'cf-kv'
+            ? 'กำลังอัปโหลดผ่านระบบสำรอง Cloudflare…'
+            : (file.size > MULTIPART_THRESHOLD ? 'กำลังอัปโหลดแบบแบ่งส่วน (ข้ามเน็ตเสถียร)…' : 'กำลังอัปโหลดฝากไว้ชั่วคราว…');
           emit();
 
           await uploadFileToBlob(file, tokenInfo, function (loaded, total) {
@@ -1120,7 +1134,11 @@
           + '<div class="sd-dropzone" data-sd="dropzone" role="button" tabindex="0">'
           + '<div class="sd-dz-icon">☁️</div>'
           + '<div style="font-size:14.5px;font-weight:600;color:var(--text);">ลากไฟล์มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์ฝากส่ง</div>'
-          + '<div style="font-size:12px;color:var(--muted);max-width:440px;">รองรับทุกไฟล์ (ZIP, MP4, XLSX, PDF, รูปภาพ) สูงสุด <b>1 GB ต่อไฟล์</b> · ฝากชั่วคราวบนเซิร์ฟเวอร์ส่วนตัว เมื่อกดจบงานจะลบทิ้งทันที</div>'
+          + '<div style="font-size:12px;color:var(--muted);max-width:440px;">'
+          + (st.provider === 'cf-kv'
+            ? 'โหมดสำรอง Cloudflare · รองรับทุกไฟล์ สูงสุด <b>24 MB ต่อไฟล์</b> · ฝากชั่วคราว 24 ชม. เมื่อกดจบงานจะลบทิ้งทันที'
+            : 'รองรับทุกไฟล์ (ZIP, MP4, XLSX, PDF, รูปภาพ) สูงสุด <b>1 GB ต่อไฟล์</b> · ฝากชั่วคราวบนเซิร์ฟเวอร์ส่วนตัว เมื่อกดจบงานจะลบทิ้งทันที')
+          + '</div>'
           + '<button type="button" class="sd-btn primary" data-sd="pick-files" style="margin-top:4px;min-height:38px;padding:0 16px;">📎 เลือกไฟล์จากเครื่อง</button>'
           + '</div></div>';
       } else {

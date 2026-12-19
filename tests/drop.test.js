@@ -215,3 +215,34 @@ test('api/drop supports grouping 2 of 3 files, renaming, ungrouping, and finish-
   assert.strictEqual(after.body.files.length, 1);
   assert.strictEqual(after.body.files[0].name, 'img3.jpg');
 });
+
+test('api/drop falls back to Cloudflare Worker when BLOB_READ_WRITE_TOKEN is absent while keeping TEAM auth', async () => {
+  const cfEnv = {
+    CF_DROP_URL: 'https://soc-drop-kv.example.workers.dev',
+    CF_DROP_SECRET: 'test-secret-xyz'
+  };
+  let forwarded = null;
+  const deps = {
+    verifyUser: async (auth) => (auth === 'Bearer valid-jwt' ? { id: 'u1' } : null),
+    fetch: async (url, init) => {
+      forwarded = { url, headers: init.headers, body: JSON.parse(init.body) };
+      return {
+        status: 200,
+        json: async () => ({ ok: true, provider: 'cf-kv', maxFileBytes: 24 * 1024 * 1024, files: [] })
+      };
+    }
+  };
+
+  /* TEAM room must still require valid JWT even in backup mode */
+  const unauth = await api.handleAction({ action: 'list', room: 'TEAM' }, {}, cfEnv, deps);
+  assert.strictEqual(unauth.status, 401);
+  assert.strictEqual(forwarded, null);
+
+  /* Authorized TEAM request forwards cleanly with X-Drop-Secret */
+  const authed = await api.handleAction({ action: 'list', room: 'TEAM' }, { authorization: 'Bearer valid-jwt' }, cfEnv, deps);
+  assert.strictEqual(authed.status, 200);
+  assert.strictEqual(authed.body.provider, 'cf-kv');
+  assert.strictEqual(forwarded.url, 'https://soc-drop-kv.example.workers.dev/');
+  assert.strictEqual(forwarded.headers['X-Drop-Secret'], 'test-secret-xyz');
+  assert.strictEqual(forwarded.body.action, 'list');
+});
