@@ -194,12 +194,29 @@ async function writeGroupsManifest(manifestPath, map, existingUrl, token, deps) 
   });
 }
 
+async function forwardToCfDrop(body, cfUrl, cfSecret, deps) {
+  const fetchFn = (deps && deps.fetch) || fetch;
+  const endpoint = String(cfUrl || '').replace(/\/+$/, '') + '/';
+  const res = await fetchFn(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Drop-Secret': cfSecret
+    },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({ error: 'ตอบกลับจากเซิร์ฟเวอร์สำรอง Cloudflare ไม่ถูกต้อง' }));
+  if (data && data.ok && body && body.action === 'download-url' && data.url && !data.downloadUrl) {
+    data.downloadUrl = data.url;
+  }
+  return { status: res.status, body: data };
+}
+
 async function handleAction(body, headers, env, deps) {
   const e = env || process.env;
   const token = e.BLOB_READ_WRITE_TOKEN;
-  if (!token) {
-    return { status: 503, body: { error: 'ยังไม่ได้เชื่อมต่อพื้นที่ฝากไฟล์ (Vercel Blob)' } };
-  }
+  const cfUrl = e.CF_DROP_URL || '';
+  const cfSecret = e.CF_DROP_SECRET || '';
 
   const action = String((body && body.action) || '');
   const room = sanitizeRoom(body && body.room);
@@ -216,6 +233,14 @@ async function handleAction(body, headers, env, deps) {
     }
   }
 
+  if (!token) {
+    if (cfUrl && cfSecret) {
+      return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+    }
+    return { status: 503, body: { error: 'ยังไม่ได้เชื่อมต่อพื้นที่ฝากไฟล์ (Vercel Blob / Cloudflare)' } };
+  }
+
+  try {
   const delFn = (deps && deps.del) || blob.del;
   const genTokenFn = (deps && deps.generateClientToken) || blobClient.generateClientTokenFromReadWriteToken;
   const issueSignedFn = (deps && deps.issueSignedToken) || blob.issueSignedToken;
@@ -426,6 +451,12 @@ async function handleAction(body, headers, env, deps) {
   }
 
   return { status: 400, body: { error: 'ไม่รู้จักคำสั่ง: ' + action } };
+  } catch (err) {
+    if (cfUrl && cfSecret && /suspended|limit|quota/i.test(String((err && err.message) || ''))) {
+      return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+    }
+    throw err;
+  }
 }
 
 module.exports = async function handler(req, res) {
