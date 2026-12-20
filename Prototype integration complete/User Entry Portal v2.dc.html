@@ -1173,9 +1173,10 @@ class Component extends DCLogic {
       /* for a single-select radio with allowCustom, the last option is the "อื่นๆ" slot — any
          value not in f.options (i.e. typed-in custom text) counts as that slot being selected */
       const otherSlot = (f.options || [])[(f.options || []).length - 1];
+      const fireQuickOther = (!multi && f.fieldId === 'mi_fire_ext_type') ? 'ไฮโดรตอน' : '';
       const customActive = !multi && f.allowCustom && !!cur && (f.options || []).indexOf(cur) === -1;
       base.choices = (f.options || []).map(o => {
-        const on = multi ? cur.indexOf(o) !== -1 : (o === otherSlot && customActive ? true : cur === o);
+        const on = multi ? cur.indexOf(o) !== -1 : (o === otherSlot && customActive && cur !== fireQuickOther ? true : cur === o);
         return {
           label: o, checked: on, inputType: multi ? 'checkbox' : 'radio',
           border: on ? 'var(--accent-line)' : (err ? 'rgba(209,72,58,0.5)' : 'var(--line)'),
@@ -1183,6 +1184,15 @@ class Component extends DCLogic {
           pick: () => multi ? this.toggle(f.fieldId, o) : this.setValue(f.fieldId, o)
         };
       });
+      if (fireQuickOther) {
+        const on = cur === fireQuickOther;
+        base.choices.push({
+          label: fireQuickOther, checked: on, inputType: 'radio',
+          border: on ? 'var(--accent-line)' : (err ? 'rgba(209,72,58,0.5)' : 'var(--line)'),
+          bg: on ? 'var(--accent-soft)' : 'rgba(15,70,40,0.035)',
+          pick: () => this.setValue(f.fieldId, fireQuickOther)
+        });
+      }
       /* "อื่นๆ" free-text alongside the fixed options — whatever isn't one of f.options is
          treated as the custom entry, so typing it in just adds/replaces that one slot in the
          same array the checkboxes write to; no separate "add" step needed. */

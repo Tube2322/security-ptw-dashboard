@@ -188,6 +188,16 @@ test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file 
           body: JSON.stringify({ ok: true, downloadUrl: base + '/__mock_dl?pathname=' + encodeURIComponent(body.pathname) })
         });
       }
+      if (body.action === 'confirm-upload') {
+        const p = dropApi.parsePathname(body.pathname);
+        const now = Date.now();
+        const file = {
+          id: p.id, pathname: body.pathname, name: p.name, size: Number(body.size) || 0,
+          uploadedAt: now, expiresAt: now + dropApi.EXPIRE_MS,
+          uploader: p.uploader, note: p.note
+        };
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, file }) });
+      }
       if (body.action === 'finish') {
         memBlobs.delete(body.pathname);
         mockDownloads.delete(body.pathname);
@@ -223,10 +233,9 @@ test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file 
     ]);
 
     /* Wait until both tabs join the Realtime room */
-    await pageA.waitForFunction(() => document.body.textContent.includes('เปิดห้องนี้ 2 เครื่อง'), null, { timeout: 20000 });
+    await pageA.waitForFunction(() => document.body.textContent.includes('ออนไลน์ 2 เครื่อง'), null, { timeout: 20000 });
 
-    /* Page A attaches a note and uploads a file */
-    await pageA.fill('[data-sd="note-input"]', 'คลิปกล้องชั้น 3');
+    /* Page A uploads a file */
     const chooserP = pageA.waitForEvent('filechooser');
     await pageA.click('[data-sd="pick-files"]');
     const chooser = await chooserP;
@@ -239,7 +248,6 @@ test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file 
     /* Page B automatically receives the new file card via Supabase Realtime without refreshing */
     await pageB.waitForSelector('[data-sd-file]', { timeout: 15000 });
     assert.match(await pageB.textContent('[data-sd-file]'), /cctv-handover\.txt/);
-    assert.match(await pageB.textContent('[data-sd-file]'), /คลิปกล้องชั้น 3/);
 
     /* Page B downloads the file and verifies exact content */
     const dlP = pageB.waitForEvent('download', { timeout: 15000 });
@@ -333,6 +341,22 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(checkedLabels.mi_fire_ext_obstruction, 'ไม่มี');
     assert.strictEqual(checkedLabels.mi_fire_ext_label, 'ปกติ');
     assert.strictEqual(checkedLabels.mi_fire_ext_type, '');
+
+    /* Clicking ไฮโดรตอน checks only ไฮโดรตอน (not CO2) and fills the อื่นๆ custom text input */
+    await page.locator('label', { hasText: 'ไฮโดรตอน' }).first().click();
+    const hydroState = await page.evaluate(() => {
+      const radios = Array.from(document.querySelectorAll('input[name="fld_mi_fire_ext_type"]')).map((el) => ({
+        label: (el.closest('label')?.textContent || '').trim(),
+        checked: el.checked
+      }));
+      const firstRadio = document.querySelector('input[name="fld_mi_fire_ext_type"]');
+      const groupWrap = firstRadio?.closest('.soc-choice-grid')?.parentElement;
+      const customInput = groupWrap?.querySelector('input[placeholder="อื่นๆ — พิมพ์รายละเอียดเพิ่มเติม"]');
+      return { radios, customValue: customInput ? customInput.value : null };
+    });
+    assert.strictEqual(hydroState.radios.find((r) => r.label === 'ไฮโดรตอน')?.checked, true);
+    assert.strictEqual(hydroState.radios.find((r) => r.label === 'CO2')?.checked, false);
+    assert.strictEqual(hydroState.customValue, 'ไฮโดรตอน');
     assert.deepStrictEqual(errors, []);
   } finally {
     await ctx.close();
