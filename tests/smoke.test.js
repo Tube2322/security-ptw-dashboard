@@ -259,3 +259,67 @@ test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file 
     await ctxB.close();
   }
 });
+
+test('Fire extinguisher form auto-prefixes tank number from floor and gates quick-fill behind passcode', async () => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(base + '/User%20Entry%20Portal%20v2.dc.html', { waitUntil: 'load' });
+    await page.waitForFunction(() => window.SOCCore && window.SOCCore.ready, null, { timeout: 20000 });
+    await page.getByRole('button', { name: /ตรวจประจำเดือน/ }).click();
+    const codeInput = page.locator('input[placeholder="รหัสตรวจเร็ว"]');
+    await codeInput.waitFor({ timeout: 10000 });
+
+    /* Open fire extinguisher form without passcode -> quick-fill button must stay hidden */
+    await page.getByRole('button', { name: /ถังดับเพลิง/ }).click();
+    await page.locator('#fld_mi_fire_ext_tank_no').waitFor({ timeout: 10000 });
+    assert.strictEqual(await page.getByRole('button', { name: /ปกติทั้งหมด/ }).count(), 0);
+
+    /* Selecting ชั้นที่ 2 auto-prefixes ชั้น/ถังที่ to "2/" */
+    await page.locator('label', { hasText: 'ชั้นที่ 2' }).first().click();
+    assert.strictEqual(await page.locator('#fld_mi_fire_ext_tank_no').inputValue(), '2/');
+
+    /* Go back to monthly group, enter passcode 30092546, reopen fire extinguisher */
+    await page.getByRole('button', { name: /กลับ|เลือกประเภท/ }).first().click();
+    /* Confirm leaving dirty form if shown */
+    const leaveBtn = page.getByRole('button', { name: /ออกโดยไม่บันทึก|ทิ้งข้อมูล|ออก/ });
+    if (await leaveBtn.count()) await leaveBtn.first().click();
+    await codeInput.waitFor({ timeout: 10000 });
+    await codeInput.fill('30092546');
+    await page.locator('text=ปลดล็อกปุ่มตรวจเร็วแล้ว').waitFor({ timeout: 5000 });
+
+    await page.getByRole('button', { name: /ถังดับเพลิง/ }).click();
+    await page.locator('#fld_mi_fire_ext_tank_no').waitFor({ timeout: 10000 });
+    const quickBtn = page.getByRole('button', { name: /ปกติทั้งหมด/ });
+    await quickBtn.waitFor({ timeout: 5000 });
+    await quickBtn.click();
+
+    /* All 7 quick-fill fields must be checked; tank type must remain unchecked */
+    const checkedLabels = await page.evaluate(() => {
+      const ids = [
+        'mi_fire_ext_size', 'mi_fire_ext_condition', 'mi_fire_ext_gauge',
+        'mi_fire_ext_weight', 'mi_fire_ext_hose', 'mi_fire_ext_obstruction',
+        'mi_fire_ext_label', 'mi_fire_ext_type'
+      ];
+      const out = {};
+      ids.forEach((id) => {
+        const el = document.querySelector(`input[name="fld_${id}"]:checked`);
+        out[id] = el ? (el.closest('label')?.textContent || '').trim() : '';
+      });
+      return out;
+    });
+    assert.strictEqual(checkedLabels.mi_fire_ext_size, '10');
+    assert.strictEqual(checkedLabels.mi_fire_ext_condition, 'ปกติ');
+    assert.strictEqual(checkedLabels.mi_fire_ext_gauge, 'อยู่ในเกจวัด (สีเขียว)');
+    assert.strictEqual(checkedLabels.mi_fire_ext_weight, 'ปกติ');
+    assert.strictEqual(checkedLabels.mi_fire_ext_hose, 'ปกติ');
+    assert.strictEqual(checkedLabels.mi_fire_ext_obstruction, 'ไม่มี');
+    assert.strictEqual(checkedLabels.mi_fire_ext_label, 'ปกติ');
+    assert.strictEqual(checkedLabels.mi_fire_ext_type, '');
+    assert.deepStrictEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});

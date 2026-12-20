@@ -98,6 +98,14 @@
           <button onClick="{{ closeGroup }}" style="margin: 2px 0 14px; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; border-radius: 11px; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 13.5px;" style-hover="background: var(--panel-2); color: var(--text);">← กลับหน้าเลือกประเภท</button>
           <h1 style="margin: 6px 0 6px; font-size: clamp(22px, 6vw, 28px); line-height: 1.25; font-weight: 600; letter-spacing: -0.4px;">{{ groupName }}</h1>
           <p style="margin: 0 0 22px; font-size: 15px; color: var(--muted);">{{ groupDesc }}</p>
+          <sc-if value="{{ isMonthlyGroup }}" hint-placeholder-val="{{ false }}">
+            <div style="margin: -10px 0 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+              <input type="password" inputMode="numeric" autocomplete="off" placeholder="รหัสตรวจเร็ว" value="{{ quickCodeInput }}" onChange="{{ setQuickCode }}" style="width: 120px; min-height: 32px; padding: 0 10px; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text);">
+              <sc-if value="{{ quickUnlocked }}" hint-placeholder-val="{{ false }}">
+                <span style="font-size: 12px; color: var(--accent); font-weight: 500;">✓ ปลดล็อกปุ่มตรวจเร็วแล้ว</span>
+              </sc-if>
+            </div>
+          </sc-if>
         </sc-if>
         <sc-if value="{{ isTopLevel }}" hint-placeholder-val="{{ true }}">
           <h1 style="margin: 6px 0 6px; font-size: clamp(22px, 6vw, 28px); line-height: 1.25; font-weight: 600; letter-spacing: -0.4px;">บันทึกข้อมูล</h1>
@@ -180,6 +188,15 @@
 
         <sc-if value="{{ formReady }}" hint-placeholder-val="{{ true }}">
           <div style="margin-top: 20px; display: flex; flex-direction: column; gap: 24px;">
+            <sc-if value="{{ showFireQuick }}" hint-placeholder-val="{{ false }}">
+              <div style="padding: 12px 14px; border-radius: 14px; border: 1px solid var(--accent-line); background: var(--accent-soft); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+                <div style="min-width: 0; flex: 1 1 190px;">
+                  <div style="font-size: 14px; font-weight: 600; color: var(--accent);">⚡ ปุ่มตรวจเร็วถังดับเพลิง</div>
+                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">ติ๊กปกติ 7 ข้อ (ขนาด 10, สภาพถัง, เกจวัด, น้ำหนัก, สายฉีด, สิ่งกีดขวาง, ป้าย)</div>
+                </div>
+                <button type="button" onClick="{{ applyFireQuick }}" style="min-height: 44px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--accent-line); background: var(--accent); color: #ffffff; font-size: 14px; font-weight: 600; cursor: pointer; flex: none;">✓ ปกติทั้งหมด</button>
+              </div>
+            </sc-if>
             <sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
               <section style="min-width: 0;">
                 <div style="font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; letter-spacing: 1.2px; color: var(--dim); text-transform: uppercase;">{{ g.index }}</div>
@@ -470,6 +487,7 @@ class Component extends DCLogic {
     openGroup: null,
     values: {}, errors: {}, banner: '', submitting: false,
     confirm: false, done: null, rev: 0,
+    quickCodeInput: '', quickUnlocked: (() => { try { return sessionStorage.getItem('soc_fire_quick_ok') === '1'; } catch (e) { return false; } })(),
     comboOpenField: null,
     /* status of the auto-forward-to-Microsoft-Forms call for the record just submitted:
        null (not applicable — module not eligible or forwarding off), 'sending', 'ok', 'failed' */
@@ -666,10 +684,58 @@ class Component extends DCLogic {
     ].filter(p => p.own && p.combo);
   }
 
+  fireFloorPrefix(floor) {
+    const s = String(floor || '').trim();
+    if (!s) return '';
+    const m = s.match(/(\d+)/);
+    if (m) return m[1] + '/';
+    if (/\bG\b/i.test(s)) return 'G/';
+    return '';
+  }
+  setQuickCode = (e) => {
+    const v = String(e.target.value || '').trim();
+    if (v === '30092546') {
+      try { sessionStorage.setItem('soc_fire_quick_ok', '1'); } catch (_) {}
+      this.setState({ quickCodeInput: v, quickUnlocked: true });
+    } else {
+      this.setState({ quickCodeInput: v });
+    }
+  };
+  applyFireQuick = () => {
+    if (!this.state.quickUnlocked || this.state.module !== 'monthly_inspection_fire_extinguisher') return;
+    const preset = {
+      mi_fire_ext_size: '10',
+      mi_fire_ext_condition: 'ปกติ',
+      mi_fire_ext_gauge: 'อยู่ในเกจวัด (สีเขียว)',
+      mi_fire_ext_weight: 'ปกติ',
+      mi_fire_ext_hose: 'ปกติ',
+      mi_fire_ext_obstruction: 'ไม่มี',
+      mi_fire_ext_label: 'ปกติ'
+    };
+    this.setState(s => {
+      const values = Object.assign({}, s.values, preset);
+      const errors = Object.assign({}, s.errors);
+      Object.keys(preset).forEach(k => delete errors[k]);
+      return { values, errors, banner: '' };
+    });
+  };
   setValue(id, val) {
     this.setState(s => {
       const values = Object.assign({}, s.values); values[id] = val;
       const errors = Object.assign({}, s.errors); delete errors[id];
+      if (s.module === 'monthly_inspection_fire_extinguisher' && id === 'mi_fire_ext_floor') {
+        const oldPref = this.fireFloorPrefix(s.values.mi_fire_ext_floor);
+        const newPref = this.fireFloorPrefix(val);
+        const curTank = String(values.mi_fire_ext_tank_no || '');
+        if (newPref) {
+          if (!curTank || curTank === oldPref) values.mi_fire_ext_tank_no = newPref;
+          else if (oldPref && curTank.startsWith(oldPref)) values.mi_fire_ext_tank_no = newPref + curTank.slice(oldPref.length);
+          else if (curTank.indexOf('/') === -1) values.mi_fire_ext_tank_no = newPref + curTank;
+        } else if (oldPref && curTank === oldPref) {
+          values.mi_fire_ext_tank_no = '';
+        }
+        delete errors.mi_fire_ext_tank_no;
+      }
       return { values, errors, banner: '' };
     });
   }
@@ -1042,6 +1108,10 @@ class Component extends DCLogic {
       window.SOCAcc.setOverrides((this.core().getPortal() || {}).accDoors);
       f = Object.assign({}, f, { options: fl ? window.SOCAcc.doorsFor(fl) : [], placeholder: fl ? 'เลือกประตู' : 'เลือกชั้นก่อน' });
     }
+    if (f.fieldId === 'mi_fire_ext_tank_no') {
+      const pref = this.fireFloorPrefix(this.state.values.mi_fire_ext_floor);
+      f = Object.assign({}, f, { placeholder: pref ? ('พิมพ์เลขถัง เช่น ' + pref + '1') : (f.placeholder || 'ตัวอย่าง 2/1') });
+    }
     const core = this.core();
     const val = this.state.values[f.fieldId];
     const err = this.state.errors[f.fieldId];
@@ -1260,6 +1330,12 @@ class Component extends DCLogic {
       groupName: openGroup ? openGroup.name : '',
       groupDesc: openGroup ? openGroup.desc : '',
       closeGroup: this.closeGroup,
+      isMonthlyGroup: !!(openGroup && openGroup.id === 'monthly'),
+      quickCodeInput: s.quickCodeInput || '',
+      quickUnlocked: !!s.quickUnlocked,
+      setQuickCode: this.setQuickCode,
+      showFireQuick: s.view === 'form' && s.phase === 'ready' && s.module === 'monthly_inspection_fire_extinguisher' && !!s.quickUnlocked,
+      applyFireQuick: this.applyFireQuick,
 
       activeCode: def ? def.code : '',
       activeName: def ? def.name : '',
