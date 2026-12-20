@@ -23,10 +23,12 @@ const SUPABASE_URL = 'https://mxlrxivnwtxtiloifksr.supabase.co';
 const PUBLISHABLE = 'sb_publishable_9_W9xONvn3Gw89F4V_QPZw_mOmoGIF2';
 
 const MAX_FILE_BYTES = 1024 * 1024 * 1024; /* 1 GB hard cap per file */
+const CF_KV_MAX_FILE_BYTES = 24 * 1024 * 1024; /* 24 MB cap for Cloudflare KV backup */
 const EXPIRE_MS = 24 * 60 * 60 * 1000;     /* 24-hour safety auto-cleanup */
 const BLOB_API_URL = 'https://vercel.com/api/blob';
 const BLOB_API_VERSION = '13';
 const GROUPS_FILE = '_groups.json';
+const DROP_TABLE = 'soc_drop_files';
 
 function sanitizeRoom(raw) {
   return String(raw == null ? '' : raw)
@@ -212,11 +214,143 @@ async function forwardToCfDrop(body, cfUrl, cfSecret, deps) {
   return { status: res.status, body: data };
 }
 
+function rowToFile(row) {
+  const parsed = parsePathname(row.pathname);
+  return {
+    id: (parsed && parsed.id) || row.pathname,
+    pathname: row.pathname,
+    name: row.name || (parsed && parsed.name) || 'file',
+    size: Number(row.size) || 0,
+    uploadedAt: Number(row.uploaded_at) || 0,
+    expiresAt: Number(row.expires_at) || 0,
+    uploader: row.uploader || '',
+    note: row.note || '',
+    group: row.grp || ''
+  };
+}
+
+function encodeInList(pathnames) {
+  return '(' + pathnames.map((p) => '"' + String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"').join(',') + ')';
+}
+
+function makeIndexClient(serviceKey, deps) {
+  if (deps && deps.index) return deps.index;
+  if (!serviceKey) return null;
+  const fetchFn = (deps && deps.fetch) || fetch;
+  const baseHeaders = {
+    apikey: serviceKey,
+    Authorization: 'Bearer ' + serviceKey,
+    'Content-Type': 'application/json'
+  };
+  return {
+    async list(room, nowMs) {
+      const url = SUPABASE_URL + '/rest/v1/' + DROP_TABLE
+        + '?room=eq.' + encodeURIComponent(room)
+        + '&expires_at=gt.' + encodeURIComponent(String(nowMs))
+        + '&order=uploaded_at.desc';
+      const res = await fetchFn(url, { method: 'GET', headers: baseHeaders, signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error('โหลดดัชนีไฟล์ไม่สำเร็จ (HTTP ' + res.status + ')');
+      const rows = await res.json().catch(() => []);
+      return Array.isArray(rows) ? rows.map(rowToFile) : [];
+    },
+    async upsert(row) {
+      const url = SUPABASE_URL + '/rest/v1/' + DROP_TABLE;
+      const res = await fetchFn(url, {
+        method: 'POST',
+        headers: Object.assign({}, baseHeaders, { Prefer: 'resolution=merge-duplicates' }),
+        body: JSON.stringify(row),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!res.ok) throw new Error('บันทึกดัชนีไฟล์ไม่สำเร็จ (HTTP ' + res.status + ')');
+    },
+    async deletePaths(room, pathnames) {
+      if (!pathnames.length) return;
+      const url = SUPABASE_URL + '/rest/v1/' + DROP_TABLE
+        + '?room=eq.' + encodeURIComponent(room)
+        + '&pathname=in.' + encodeURIComponent(encodeInList(pathnames));
+      await fetchFn(url, { method: 'DELETE', headers: baseHeaders, signal: AbortSignal.timeout(8000) }).catch(() => {});
+    },
+    async deleteRoom(room) {
+      const url = SUPABASE_URL + '/rest/v1/' + DROP_TABLE
+        + '?room=eq.' + encodeURIComponent(room);
+      await fetchFn(url, { method: 'DELETE', headers: baseHeaders, signal: AbortSignal.timeout(8000) }).catch(() => {});
+    },
+    async updateGroup(room, pathnames, group) {
+      if (!pathnames.length) return;
+      const url = SUPABASE_URL + '/rest/v1/' + DROP_TABLE
+        + '?room=eq.' + encodeURIComponent(room)
+        + '&pathname=in.' + encodeURIComponent(encodeInList(pathnames));
+      await fetchFn(url, {
+        method: 'PATCH',
+        headers: baseHeaders,
+        body: JSON.stringify({ grp: cleanGroupName(group) }),
+        signal: AbortSignal.timeout(8000)
+      }).catch(() => {});
+    }
+  };
+}
+
+async function handleCfDropWithIndex(action, room, prefix, body, cfUrl, cfSecret, index, deps) {
+  if (!index) return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+  if (action === 'list') {
+    const files = await index.list(room, Date.now());
+    const totalBytes = files.reduce((s, f) => s + (Number(f.size) || 0), 0);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        room,
+        files,
+        totalBytes,
+        maxFileBytes: CF_KV_MAX_FILE_BYTES,
+        maxBytes: CF_KV_MAX_FILE_BYTES,
+        provider: 'cf-kv'
+      }
+    };
+  }
+  if (action === 'finish') {
+    const pathname = String((body && body.pathname) || '');
+    if (!pathname.startsWith(prefix) || pathname.includes('..') || pathname === prefix + GROUPS_FILE) {
+      return { status: 403, body: { error: 'ไม่มีสิทธิ์ลบไฟล์นอกห้องนี้' } };
+    }
+    await index.deletePaths(room, [pathname]);
+    return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+  }
+  if (action === 'finish-many') {
+    const list = Array.isArray(body && body.pathnames) ? body.pathnames.map((p) => String(p || '')) : [];
+    if (!list.length) return { status: 400, body: { error: 'กรุณาเลือกอย่างน้อย 1 ไฟล์' } };
+    for (const p of list) {
+      if (!p.startsWith(prefix) || p.includes('..') || p === prefix + GROUPS_FILE) {
+        return { status: 403, body: { error: 'ไม่มีสิทธิ์ลบไฟล์นอกห้องนี้' } };
+      }
+    }
+    await index.deletePaths(room, list);
+    return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+  }
+  if (action === 'finish-all') {
+    await index.deleteRoom(room);
+    return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+  }
+  if (action === 'set-group') {
+    const list = Array.isArray(body && body.pathnames) ? body.pathnames.map((p) => String(p || '')) : [];
+    if (!list.length) return { status: 400, body: { error: 'กรุณาเลือกอย่างน้อย 1 ไฟล์' } };
+    for (const p of list) {
+      if (!p.startsWith(prefix) || p.includes('..') || p === prefix + GROUPS_FILE) {
+        return { status: 403, body: { error: 'ไม่มีสิทธิ์จัดกลุ่มไฟล์นอกห้องนี้' } };
+      }
+    }
+    await index.updateGroup(room, list, body && body.group);
+    return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+  }
+  return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+}
+
 async function handleAction(body, headers, env, deps) {
   const e = env || process.env;
   const token = e.BLOB_READ_WRITE_TOKEN;
   const cfUrl = e.CF_DROP_URL || '';
   const cfSecret = e.CF_DROP_SECRET || '';
+  const index = makeIndexClient(e.SUPABASE_SERVICE_ROLE_KEY || '', deps);
 
   const action = String((body && body.action) || '');
   const room = sanitizeRoom(body && body.room);
@@ -233,9 +367,47 @@ async function handleAction(body, headers, env, deps) {
     }
   }
 
+  if (action === 'confirm-upload') {
+    const pathname = String((body && body.pathname) || '');
+    if (!pathname.startsWith(prefix) || pathname.includes('..') || pathname === prefix + GROUPS_FILE) {
+      return { status: 403, body: { error: 'ไม่มีสิทธิ์บันทึกไฟล์นอกห้องนี้' } };
+    }
+    const parsed = parsePathname(pathname) || {};
+    const uploadedAt = Date.now();
+    const expiresAt = (parsed.createdAt || uploadedAt) + EXPIRE_MS;
+    const size = Math.max(0, Number(body && body.size) || 0);
+    const provider = String((body && body.provider) || (token ? 'vercel-blob' : 'cf-kv')).slice(0, 24);
+    const file = {
+      id: parsed.id || pathname,
+      pathname,
+      name: parsed.name || pathname.split('/').pop() || 'file',
+      size,
+      uploadedAt,
+      expiresAt,
+      uploader: parsed.uploader || '',
+      note: parsed.note || '',
+      group: parsed.group || ''
+    };
+    if (index) {
+      await index.upsert({
+        pathname: file.pathname,
+        room,
+        name: file.name,
+        size: file.size,
+        uploaded_at: file.uploadedAt,
+        expires_at: file.expiresAt,
+        uploader: file.uploader,
+        note: file.note,
+        grp: file.group,
+        provider
+      });
+    }
+    return { status: 200, body: { ok: true, file } };
+  }
+
   if (!token) {
     if (cfUrl && cfSecret) {
-      return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+      return handleCfDropWithIndex(action, room, prefix, body, cfUrl, cfSecret, index, deps);
     }
     return { status: 503, body: { error: 'ยังไม่ได้เชื่อมต่อพื้นที่ฝากไฟล์ (Vercel Blob / Cloudflare)' } };
   }
@@ -453,7 +625,7 @@ async function handleAction(body, headers, env, deps) {
   return { status: 400, body: { error: 'ไม่รู้จักคำสั่ง: ' + action } };
   } catch (err) {
     if (cfUrl && cfSecret && /suspended|limit|quota/i.test(String((err && err.message) || ''))) {
-      return forwardToCfDrop(body, cfUrl, cfSecret, deps);
+      return handleCfDropWithIndex(action, room, prefix, body, cfUrl, cfSecret, index, deps);
     }
     throw err;
   }

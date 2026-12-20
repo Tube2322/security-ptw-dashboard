@@ -246,3 +246,50 @@ test('api/drop falls back to Cloudflare Worker when BLOB_READ_WRITE_TOKEN is abs
   assert.strictEqual(forwarded.headers['X-Drop-Secret'], 'test-secret-xyz');
   assert.strictEqual(forwarded.body.action, 'list');
 });
+
+test('api/drop uses strongly-consistent index for cf-kv confirm-upload, list, and finish', async () => {
+  const cfEnv = {
+    CF_DROP_URL: 'https://soc-drop-kv.example.workers.dev',
+    CF_DROP_SECRET: 'test-secret-xyz'
+  };
+  const rows = new Map();
+  const forwardedActions = [];
+  const index = {
+    list: async (room, nowMs) => Array.from(rows.values())
+      .filter((r) => r.room === room && r.expires_at > nowMs)
+      .map((r) => ({ id: r.pathname, pathname: r.pathname, name: r.name, size: r.size, uploadedAt: r.uploaded_at, expiresAt: r.expires_at, uploader: r.uploader, note: r.note, group: r.grp })),
+    upsert: async (row) => { rows.set(row.pathname, row); },
+    deletePaths: async (room, pathnames) => { pathnames.forEach((p) => rows.delete(p)); },
+    deleteRoom: async (room) => { for (const [k, v] of rows.entries()) if (v.room === room) rows.delete(k); },
+    updateGroup: async () => {}
+  };
+  const deps = {
+    index,
+    fetch: async (_url, init) => {
+      const b = JSON.parse(init.body);
+      forwardedActions.push(b.action);
+      return { status: 200, json: async () => ({ ok: true, deleted: 1 }) };
+    }
+  };
+
+  const p = api.buildPathname('drop/room-778899/', 'test.png', 'A', '', Date.now(), 't1');
+  const confirmed = await api.handleAction({ action: 'confirm-upload', room: '778899', pathname: p, size: 1234, provider: 'cf-kv' }, {}, cfEnv, deps);
+  assert.strictEqual(confirmed.status, 200);
+  assert.strictEqual(confirmed.body.file.name, 'test.png');
+
+  /* list serves immediately from index without calling CF KV list */
+  const listed = await api.handleAction({ action: 'list', room: '778899' }, {}, cfEnv, deps);
+  assert.strictEqual(listed.status, 200);
+  assert.strictEqual(listed.body.provider, 'cf-kv');
+  assert.strictEqual(listed.body.files.length, 1);
+  assert.strictEqual(listed.body.files[0].size, 1234);
+  assert.strictEqual(forwardedActions.length, 0);
+
+  /* finish removes from index immediately so subsequent list never resurrects it */
+  const fin = await api.handleAction({ action: 'finish', room: '778899', pathname: p }, {}, cfEnv, deps);
+  assert.strictEqual(fin.status, 200);
+  assert.deepStrictEqual(forwardedActions, ['finish']);
+
+  const after = await api.handleAction({ action: 'list', room: '778899' }, {}, cfEnv, deps);
+  assert.strictEqual(after.body.files.length, 0);
+});

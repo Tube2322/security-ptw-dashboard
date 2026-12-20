@@ -18,6 +18,47 @@
   var PART_CONCURRENCY = 3;
   var PART_RETRIES = 3;
   var NAME_STORAGE_KEY = 'soc.drop.name';
+  var SOUND_STORAGE_KEY = 'soc.drop.sound';
+
+  function loadSoundPref() {
+    try {
+      var v = localStorage.getItem(SOUND_STORAGE_KEY);
+      return v === null ? true : v !== '0';
+    } catch (e) { return true; }
+  }
+
+  function playArrivalChime() {
+    try {
+      var Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+      if (!Ctx) return;
+      var ctx = new Ctx();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.09);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.23);
+    } catch (e) {}
+  }
+
+  function normalizePastedFile(file) {
+    if (file && file.name && file.name !== 'image.png' && file.name !== 'blob') return file;
+    var ext = (file && file.type && file.type.split('/')[1]) || 'png';
+    if (ext === 'jpeg') ext = 'jpg';
+    var d = new Date();
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    var stamp = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+    try {
+      return new File([file], 'screenshot-' + stamp + '.' + ext.replace(/[^a-z0-9]/gi, ''), { type: file.type || 'image/png' });
+    } catch (e) {
+      return file;
+    }
+  }
 
   /* ---------------- Pure helpers (unit-tested in Node) ---------------- */
 
@@ -530,19 +571,40 @@
           }, abortRef);
 
           if (abortRef.aborted || destroyed) return;
+          var confirmedFile = null;
+          try {
+            var confirmRes = await callApi({
+              action: 'confirm-upload',
+              room: room,
+              pathname: tokenInfo.pathname,
+              size: file.size,
+              provider: (tokenInfo && tokenInfo.provider) || provider
+            });
+            if (confirmRes && confirmRes.file) confirmedFile = confirmRes.file;
+          } catch (e) {
+            /* best effort: refreshList below reconciles */
+          }
+          if (abortRef.aborted || destroyed) return;
+          if (confirmedFile && confirmedFile.pathname) {
+            var exists = files.some(function (x) { return x.pathname === confirmedFile.pathname; });
+            if (!exists) {
+              files = [confirmedFile].concat(files);
+              totalBytes = files.reduce(function (s, x) { return s + (Number(x.size) || 0); }, 0);
+            }
+          }
           up.loaded = file.size;
           up.percent = 100;
           up.etaText = '';
           up.state = 'done';
-          up.note = '✓ อัปโหลดฝากไว้เรียบร้อย — อีกเครื่องกดโหลดได้เลย';
+          up.note = '✓ อัปโหลดเรียบร้อย — อีกเครื่องเห็นทันที';
           emit();
 
-          broadcastRoom({ type: 'refresh', kind: 'uploaded', fileName: file.name });
-          await refreshList(true);
+          broadcastRoom({ type: 'file-added', file: confirmedFile, fileName: file.name });
+          refreshList(true);
           setTimeout(function () {
             uploads = uploads.filter(function (u) { return u.id !== up.id; });
             emit();
-          }, 4500);
+          }, 3200);
         } catch (err) {
           if (destroyed) return;
           if (abortRef.aborted) {
@@ -615,7 +677,7 @@
         delete downloadedLocal[fileObj.pathname];
         files = files.filter(function (f) { return f.pathname !== fileObj.pathname; });
         totalBytes = files.reduce(function (s, f) { return s + f.size; }, 0);
-        broadcastRoom({ type: 'refresh', kind: 'finished', fileName: fileObj.name });
+        broadcastRoom({ type: 'file-removed', pathnames: [fileObj.pathname], kind: 'finished', fileName: fileObj.name });
         return { ok: true };
       } catch (err) {
         return { error: err && err.message ? err.message : 'ลบไฟล์ไม่สำเร็จ' };
@@ -665,7 +727,7 @@
         files = files.filter(function (f) { return !set[f.pathname]; });
         totalBytes = files.reduce(function (s, f) { return s + f.size; }, 0);
         confirmFinishPath = null;
-        broadcastRoom({ type: 'refresh', kind: 'finished-group', groupName: groupName || '' });
+        broadcastRoom({ type: 'file-removed', pathnames: list, kind: 'finished-group', groupName: groupName || '' });
         return { ok: true };
       } catch (err) {
         return { error: err && err.message ? err.message : 'ลบไฟล์กลุ่มนี้ไม่สำเร็จ' };
@@ -685,7 +747,7 @@
         totalBytes = 0;
         downloadedLocal = {};
         confirmFinishPath = null;
-        broadcastRoom({ type: 'refresh', kind: 'finished-all' });
+        broadcastRoom({ type: 'file-removed', all: true, kind: 'finished-all' });
         return { ok: true };
       } catch (err) {
         return { error: err && err.message ? err.message : 'ลบไฟล์ทั้งหมดไม่สำเร็จ' };
@@ -757,7 +819,29 @@
           if (channel !== ch || destroyed) return;
           var p = msg && msg.payload;
           if (!p) return;
-          if (p.type === 'refresh') {
+          if (p.type === 'file-added') {
+            if (p.file && p.file.pathname && !files.some(function (f) { return f.pathname === p.file.pathname; })) {
+              files = [p.file].concat(files);
+              totalBytes = files.reduce(function (s, f) { return s + (Number(f.size) || 0); }, 0);
+              emit();
+            }
+            if (typeof opts.onRemoteEvent === 'function') opts.onRemoteEvent({ kind: 'uploaded', fileName: p.fileName || (p.file && p.file.name) || '' });
+            refreshList(true);
+          } else if (p.type === 'file-removed') {
+            if (p.all) {
+              files = [];
+              totalBytes = 0;
+              downloadedLocal = {};
+            } else if (Array.isArray(p.pathnames) && p.pathnames.length) {
+              var rm = {};
+              p.pathnames.forEach(function (x) { rm[x] = true; delete downloadedLocal[x]; });
+              files = files.filter(function (f) { return !rm[f.pathname]; });
+              totalBytes = files.reduce(function (s, f) { return s + (Number(f.size) || 0); }, 0);
+            }
+            emit();
+            if (typeof opts.onRemoteEvent === 'function') opts.onRemoteEvent(p);
+            refreshList(true);
+          } else if (p.type === 'refresh') {
             refreshList(true);
             if (typeof opts.onRemoteEvent === 'function') opts.onRemoteEvent(p);
           } else if (p.type === 'text' && p.text) {
@@ -792,11 +876,31 @@
     function onPageHide() {
       if (channel) { try { channel.untrack(); } catch (e) {} }
     }
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide);
+    function onFocusSync() {
+      if (destroyed) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (channelTopic(room, allowTeam)) refreshList(true);
+    }
+    var fallbackTimer = null;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('focus', onFocusSync);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocusSync);
+      fallbackTimer = setInterval(function () {
+        if (destroyed || rtStatus === 'online') return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (channelTopic(room, allowTeam)) refreshList(true);
+      }, 12000);
+    }
 
     function destroy() {
       destroyed = true;
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
+      if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('focus', onFocusSync);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFocusSync);
+      }
       uploads.forEach(function (u) {
         if (u.abortRef) {
           u.abortRef.aborted = true;
@@ -909,16 +1013,8 @@
     var initialRoom = sanitizeRoom(opts.room || (allowTeam ? 'TEAM' : ''));
     var showQr = !allowTeam && !!initialRoom;
     var showTextComposer = false;
-    var editingName = false;
-    var nameDraft = '';
-    var groupDraft = '';
-    var noteDraft = '';
+    var soundOn = loadSoundPref();
     var textDraft = '';
-    var selectedPaths = {};
-    var selGroupDraft = '';
-    var renamingGroup = '';
-    var renameDraft = '';
-    var confirmGroup = '';
     var roomInput = initialRoom === 'TEAM' ? '' : initialRoom;
     var noticeText = '';
     var noticeTimer = null;
@@ -948,34 +1044,39 @@
       role: opts.role,
       onRemoteEvent: function (ev) {
         if (ev.kind === 'uploaded' && ev.fileName) {
+          if (soundOn) playArrivalChime();
           flash('📥 มีไฟล์ใหม่เข้าห้อง: ' + ev.fileName);
         } else if (ev.kind === 'finished' && ev.fileName) {
           flash('✓ จบงานและลบไฟล์ ' + ev.fileName + ' ออกจากระบบแล้ว');
         } else if (ev.kind === 'finished-all') {
           flash('✓ ลบไฟล์ทั้งหมดในห้องนี้เรียบร้อยแล้ว');
-        } else if (ev.kind === 'grouped') {
-          flash(ev.groupName ? ('📁 อัปเดตกรุ๊ปงาน: ' + ev.groupName) : '📁 อัปเดตการจัดกลุ่มไฟล์แล้ว');
-        } else if (ev.kind === 'finished-group') {
-          flash('✓ จบงานกลุ่ม' + (ev.groupName ? (' "' + ev.groupName + '"') : '') + ' และลบไฟล์ออกแล้ว');
         }
       },
       onState: function (st) {
         lastState = st;
-        if (st && Array.isArray(st.files)) {
-          var live = {};
-          st.files.forEach(function (f) { live[f.pathname] = true; });
-          Object.keys(selectedPaths).forEach(function (p) { if (!live[p]) delete selectedPaths[p]; });
-        }
         render();
       }
     });
 
+    function onGlobalPaste(e) {
+      if (!lastState || !channelTopic(lastState.room, allowTeam)) return;
+      var t = e.target;
+      var inTextField = t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName) && t.type !== 'file';
+      var filesFromClip = e.clipboardData && e.clipboardData.files;
+      if (!filesFromClip || !filesFromClip.length) return;
+      if (inTextField && String(t.value || '').trim().length > 0) return;
+      e.preventDefault();
+      var normalized = Array.prototype.slice.call(filesFromClip).map(normalizePastedFile);
+      session.uploadFiles(normalized, '', '').then(function (res) {
+        if (res && res.error) flash(res.error);
+        else flash('📋 วางไฟล์จากคลิปบอร์ดแล้ว — กำลังอัปโหลด');
+      });
+    }
+    if (typeof window !== 'undefined') window.addEventListener('paste', onGlobalPaste);
+
     hiddenFileInput.addEventListener('change', function () {
       if (hiddenFileInput.files && hiddenFileInput.files.length) {
-        var noteToSend = noteDraft;
-        var groupToSend = groupDraft;
-        noteDraft = '';
-        session.uploadFiles(hiddenFileInput.files, noteToSend, groupToSend).then(function (res) {
+        session.uploadFiles(hiddenFileInput.files, '', '').then(function (res) {
           if (res && res.error) flash(res.error);
         });
       }
@@ -1033,49 +1134,41 @@
 
       var html = '<div class="sd-wrap">';
 
-      /* 1. Header + 3-Step Visual Guide */
+      /* 1. Compact Header */
+      var syncText = hasValidRoom
+        ? (st.rtStatus === 'online' ? ('ออนไลน์ ' + onlineCount + ' เครื่อง · ซิงก์ทันที') : ('กำลังเชื่อมต่อ… · รีเฟรชอัตโนมัติ'))
+        : 'ใส่โค้ด 6 หลักเพื่อเริ่ม';
       html += '<div class="sd-head">'
-        + '<div style="min-width:0;flex:1;">'
         + '<h2 class="sd-title"><span>📦</span><span>ส่งไฟล์ข้ามเครื่อง (SOC Drop)</span></h2>'
-        + '<div class="sd-steps">'
-        + '<span class="sd-step"><b>①</b> อัปโหลดฝากไว้ (สูงสุด 1 GB)</span>'
-        + '<span class="sd-step"><b>②</b> อีกเครื่องกดโหลด (ข้ามได้ทุกเน็ต)</span>'
-        + '<span class="sd-step"><b>③</b> กดจบงาน ดีดไฟล์ลบทิ้งทันที</span>'
-        + '</div></div>'
-        + '<span class="sd-pill ' + (hasValidRoom ? 'is-on' : '') + '"><span class="sd-dot"></span><span>'
-        + (hasValidRoom ? ('พร้อมใช้งาน · เปิดห้องนี้ ' + onlineCount + ' เครื่อง') : 'ใส่โค้ดเลข 6 หลักเพื่อเริ่ม')
+        + '<span class="sd-pill ' + (hasValidRoom && st.rtStatus === 'online' ? 'is-on' : '') + '"><span class="sd-dot"></span><span>'
+        + escapeHtml(syncText)
         + '</span></span>'
         + '</div>';
 
-      /* 2. Room Bar + Identity */
+      /* 2. Streamlined Room Bar */
       html += '<div class="sd-bar">';
       html += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">';
       if (allowTeam) {
         html += '<div class="sd-seg">'
           + '<button type="button" class="' + (st.isTeamRoom ? 'active' : '') + '" data-sd="join-team">🏢 ห้องทีม</button>'
-          + '<button type="button" class="' + (!st.isTeamRoom ? 'active' : '') + '" data-sd="make-qr">🔢 โค้ดเลข 6 หลัก / QR</button>'
+          + '<button type="button" class="' + (!st.isTeamRoom ? 'active' : '') + '" data-sd="make-qr">🔢 โค้ด 6 หลัก / QR</button>'
           + '</div>';
       } else {
-        html += '<button type="button" class="sd-btn primary" data-sd="make-qr">🔢 สร้างโค้ดเลข / QR</button>';
+        html += '<button type="button" class="sd-btn primary" data-sd="make-qr">🔢 สร้างโค้ด 6 หลัก / QR</button>';
       }
       html += '<div style="display:inline-flex;align-items:center;gap:5px;">'
-        + '<input type="text" data-sd="room-input" class="sd-input sd-mono" placeholder="โค้ดเลข 6 หลัก" maxlength="16" value="' + escapeHtml(roomInput) + '" style="width:128px;text-transform:uppercase;">'
+        + '<input type="text" data-sd="room-input" class="sd-input sd-mono" placeholder="โค้ด 6 หลัก" maxlength="16" value="' + escapeHtml(roomInput) + '" style="width:120px;text-transform:uppercase;">'
         + '<button type="button" class="sd-btn" data-sd="join-room">เข้าห้อง</button>'
         + '</div></div>';
 
-      html += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:7px;">';
-      if (editingName) {
-        html += '<input type="text" data-sd="name-input" class="sd-input" maxlength="40" value="' + escapeHtml(nameDraft || st.name) + '" style="width:150px;">'
-          + '<button type="button" class="sd-btn primary" data-sd="save-name">บันทึกชื่อ</button>';
-      } else {
-        html += '<span style="font-size:12px;color:var(--muted);">ผู้ส่ง: <b style="color:var(--text);">' + escapeHtml(st.name) + '</b></span>'
-          + '<button type="button" class="sd-btn" data-sd="edit-name" style="min-height:30px;padding:0 9px;font-size:11.5px;">เปลี่ยนชื่อ</button>';
-      }
       if (hasValidRoom) {
-        html += '<button type="button" class="sd-btn" data-sd="toggle-text" style="min-height:30px;padding:0 9px;font-size:11.5px;">💬 ข้อความด่วน</button>';
-        html += '<button type="button" class="sd-btn" data-sd="refresh" style="min-height:30px;padding:0 9px;font-size:11.5px;" ' + (st.loadingList ? 'disabled' : '') + '>↻ รีเฟรช</button>';
+        html += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'
+          + '<button type="button" class="sd-btn" data-sd="toggle-text" style="min-height:32px;padding:0 10px;font-size:12px;">💬 ข้อความด่วน</button>'
+          + '<button type="button" class="sd-btn" data-sd="toggle-sound" title="เปิด/ปิดเสียงแจ้งเตือนไฟล์เข้า" style="min-height:32px;padding:0 10px;font-size:12px;">' + (soundOn ? '🔔 เสียง' : '🔕 ปิดเสียง') + '</button>'
+          + '<button type="button" class="sd-btn" data-sd="refresh" title="รีเฟรชรายการไฟล์" style="min-height:32px;padding:0 10px;font-size:12px;" ' + (st.loadingList ? 'disabled' : '') + '>↻</button>'
+          + '</div>';
       }
-      html += '</div></div>';
+      html += '</div>';
 
       /* 3. Private Room 6-digit PIN + QR Card */
       if (showQr && !st.isTeamRoom && st.room) {
@@ -1120,32 +1213,22 @@
       }
 
       /* 5. Hero Upload Dropzone */
-      var groupedData = groupDropFiles(st.files);
-      var existingGroupNames = groupedData.groups.map(function (g) { return g.title; });
       if (hasValidRoom) {
-        html += '<div style="display:flex;flex-direction:column;gap:8px;">'
-          + '<div class="sd-up-meta">'
-          + '<input type="text" data-sd="group-input" list="sd-group-datalist" class="sd-input" maxlength="80" value="' + escapeHtml(groupDraft) + '" placeholder="📁 หัวข้องาน / ชื่อกรุ๊ป (ไม่บังคับ — เว้นว่างได้)">'
-          + '<input type="text" data-sd="note-input" class="sd-input" maxlength="100" value="' + escapeHtml(noteDraft) + '" placeholder="💬 หมายเหตุแนบกับไฟล์ (ไม่บังคับ) เช่น คลิปกล้องชั้น 3">'
-          + '</div>'
-          + '<datalist id="sd-group-datalist">'
-          + existingGroupNames.map(function (t) { return '<option value="' + escapeHtml(t) + '"></option>'; }).join('')
-          + '</datalist>'
-          + '<div class="sd-dropzone" data-sd="dropzone" role="button" tabindex="0">'
+        var capLabel = st.provider === 'cf-kv' ? 'สูงสุด 24 MB · Cloudflare สำรอง' : 'สูงสุด 1 GB · Private Blob';
+        html += '<div class="sd-dropzone" data-sd="dropzone" role="button" tabindex="0">'
           + '<div class="sd-dz-icon">☁️</div>'
-          + '<div style="font-size:14.5px;font-weight:600;color:var(--text);">ลากไฟล์มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์ฝากส่ง</div>'
-          + '<div style="font-size:12px;color:var(--muted);max-width:440px;">'
-          + (st.provider === 'cf-kv'
-            ? 'โหมดสำรอง Cloudflare · รองรับทุกไฟล์ สูงสุด <b>24 MB ต่อไฟล์</b> · ฝากชั่วคราว 24 ชม. เมื่อกดจบงานจะลบทิ้งทันที'
-            : 'รองรับทุกไฟล์ (ZIP, MP4, XLSX, PDF, รูปภาพ) สูงสุด <b>1 GB ต่อไฟล์</b> · ฝากชั่วคราวบนเซิร์ฟเวอร์ส่วนตัว เมื่อกดจบงานจะลบทิ้งทันที')
+          + '<div style="font-size:15px;font-weight:700;color:var(--text);">ลากไฟล์มาวาง · คลิกเลือกไฟล์ · หรือกด <span class="sd-mono" style="padding:1px 6px;border-radius:6px;background:var(--panel);border:1px solid var(--line-2);font-size:12.5px;">Ctrl+V</span> วางรูป/ไฟล์ได้ทันที</div>'
+          + '<div style="font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;">'
+          + '<span class="sd-size-tag">' + escapeHtml(capLabel) + '</span>'
+          + '<span>ฝากชั่วคราว 24 ชม. · กดจบงานลบออกทันที</span>'
           + '</div>'
-          + '<button type="button" class="sd-btn primary" data-sd="pick-files" style="margin-top:4px;min-height:38px;padding:0 16px;">📎 เลือกไฟล์จากเครื่อง</button>'
-          + '</div></div>';
+          + '<button type="button" class="sd-btn primary" data-sd="pick-files" style="margin-top:4px;min-height:38px;padding:0 18px;">📎 เลือกไฟล์จากเครื่อง</button>'
+          + '</div>';
       } else {
         html += '<div class="sd-empty" style="padding:28px 16px;">'
           + '<div style="font-size:26px;margin-bottom:6px;">🔢</div>'
-          + '<div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px;">ใส่โค้ดเลข 6 หลัก หรือกด "สร้างโค้ดเลข / QR" ด้านบน</div>'
-          + '<div>เมื่อเข้าห้องเดียวกันแล้ว สามารถอัปโหลดฝากไฟล์ โหลดลงอีกเครื่อง และกดจบงานเพื่อลบไฟล์ออกทันที</div>'
+          + '<div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px;">ใส่โค้ด 6 หลัก หรือกด "สร้างโค้ด 6 หลัก / QR" ด้านบน</div>'
+          + '<div>เมื่อเข้าห้องเดียวกันแล้ว ส่งไฟล์หากันได้ทันทีไม่ต้องรีเฟรช</div>'
           + '</div>';
       }
 
@@ -1171,87 +1254,64 @@
         html += '</div>';
       }
 
-      /* 7. Waiting Files Queue (Download -> Finish & Eject!) */
+      /* 7. Waiting Files Queue (Clean flat list, Download / Download+Delete / Finish) */
       if (hasValidRoom) {
-        var selectedList = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
-        var hasGroupedSelected = selectedList.some(function (p) {
-          var found = st.files.filter(function (x) { return x.pathname === p; })[0];
-          return found && !!String(found.group || '').trim();
-        });
-
         html += '<div class="sd-queue-head">'
-          + '<div style="font-weight:600;font-size:14px;">รายการไฟล์ที่รอรับในห้องนี้'
+          + '<div style="font-weight:600;font-size:14px;">รายการไฟล์ในห้องนี้'
           + (st.files.length ? (' <span style="font-weight:400;color:var(--muted);font-size:12.5px;">(' + st.files.length + ' ไฟล์ · รวม ' + escapeHtml(formatBytes(st.totalBytes)) + ')</span>') : '')
-          + (st.files.length ? '<div style="font-weight:400;font-size:11.5px;color:var(--dim);margin-top:2px;">ติ๊กเลือกไฟล์เพื่อจัดกรุ๊ปและตั้งชื่อหัวข้องานได้ (ถ้าไม่กรุ๊ปจะเรียงตามปกติ)</div>' : '')
           + '</div>';
         if (st.files.length > 1) {
           if (confirmAll) {
             html += '<div style="display:inline-flex;gap:6px;align-items:center;">'
-              + '<span style="font-size:12px;color:var(--danger);">ลบทุกไฟล์ในห้องนี้?</span>'
+              + '<span style="font-size:12px;color:var(--danger);">ลบทุกไฟล์?</span>'
               + '<button type="button" class="sd-btn danger" data-sd="confirm-all" style="min-height:30px;padding:0 10px;font-size:11.5px;">ยืนยันลบทั้งหมด</button>'
               + '<button type="button" class="sd-btn" data-sd="cancel-all" style="min-height:30px;padding:0 9px;font-size:11.5px;">ยกเลิก</button>'
               + '</div>';
           } else {
-            html += '<button type="button" class="sd-btn danger" data-sd="ask-all" style="min-height:30px;padding:0 10px;font-size:11.5px;">🧹 จบงานทั้งหมด (ลบทุกไฟล์)</button>';
+            html += '<button type="button" class="sd-btn danger" data-sd="ask-all" style="min-height:30px;padding:0 10px;font-size:11.5px;">🧹 ลบทั้งหมด</button>';
           }
         }
         html += '</div>';
-
-        if (selectedList.length > 0) {
-          html += '<div class="sd-sel-bar">'
-            + '<span style="font-weight:600;font-size:12.5px;color:var(--accent);white-space:nowrap;">เลือกแล้ว ' + selectedList.length + ' ไฟล์</span>'
-            + '<input type="text" data-sd="sel-group-input" list="sd-group-datalist" class="sd-input" maxlength="80" value="' + escapeHtml(selGroupDraft) + '" placeholder="พิมพ์ข้อความ / หัวข้องานที่ต้องการกรุ๊ป…" style="flex:1 1 200px;min-width:0;min-height:34px;">'
-            + '<button type="button" class="sd-btn primary" data-sd="apply-group" ' + (st.loadingList ? 'disabled' : '') + ' style="min-height:34px;padding:0 12px;font-size:12px;">📁 จัดกลุ่ม (' + selectedList.length + ')</button>'
-            + (hasGroupedSelected ? ('<button type="button" class="sd-btn" data-sd="ungroup-sel" ' + (st.loadingList ? 'disabled' : '') + ' style="min-height:34px;padding:0 10px;font-size:12px;">แยกออกจากกลุ่ม</button>') : '')
-            + '<button type="button" class="sd-btn" data-sd="clear-sel" style="min-height:34px;padding:0 9px;font-size:12px;">ยกเลิก</button>'
-            + '</div>';
-        }
 
         function renderFileCard(f) {
           var ft = fileIconFor(f.name);
           var busy = st.busyPaths[f.pathname];
           var wasDl = !!st.downloadedLocal[f.pathname];
           var isConfirming = st.confirmFinishPath === f.pathname;
-          var isSel = !!selectedPaths[f.pathname];
 
-          var out = '<div class="sd-file-card ' + (wasDl ? 'is-dl ' : '') + (isSel ? 'is-sel' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
+          var out = '<div class="sd-file-card ' + (wasDl ? 'is-dl' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
             + '<div class="sd-file-top">'
-            + '<input type="checkbox" class="sd-chk" data-sd="select-file" data-path="' + escapeHtml(f.pathname) + '" ' + (isSel ? 'checked' : '') + ' title="เลือกไฟล์นี้เพื่อจัดกลุ่ม">'
             + '<div class="sd-ftype"><span class="sd-ftype-ico">' + ft.icon + '</span><span class="sd-ftype-tag">' + escapeHtml(ft.tag) + '</span></div>'
             + '<div class="sd-file-meta">'
             + '<div class="sd-file-name">' + escapeHtml(f.name) + '</div>'
             + '<div class="sd-file-sub">'
             + '<span class="sd-size-tag">' + escapeHtml(formatBytes(f.size)) + '</span>'
-            + (f.uploader ? ('<span>จาก: <b style="color:var(--muted);">' + escapeHtml(f.uploader) + '</b></span>') : '')
             + '<span>' + escapeHtml(formatTimeAgo(f.uploadedAt)) + '</span>'
             + '<span>· ' + escapeHtml(formatExpiresIn(f.expiresAt)) + '</span>'
             + '</div></div></div>';
 
-          if (f.note) {
-            out += '<div class="sd-note-chip">💬 ' + escapeHtml(f.note) + '</div>';
-          }
-
           if (wasDl) {
             var dlHref = typeof st.downloadedLocal[f.pathname] === 'string' ? st.downloadedLocal[f.pathname] : '';
-            out += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ เริ่มดาวน์โหลดผ่านเว็บนี้แล้ว — เมื่อโหลดเสร็จกด "จบงาน" เพื่อดีดไฟล์ออก'
-              + (dlHref ? (' · <a href="' + escapeHtml(dlHref) + '" download="' + escapeHtml(f.name) + '" style="color:var(--accent);text-decoration:underline;">คลิกที่นี่หากไม่เริ่มโหลดอัตโนมัติ</a>') : '')
+            out += '<div style="font-size:12px;color:var(--ok);font-weight:500;">✓ เริ่มดาวน์โหลดแล้ว'
+              + (dlHref ? (' · <a href="' + escapeHtml(dlHref) + '" download="' + escapeHtml(f.name) + '" style="color:var(--accent);text-decoration:underline;">โหลดซ้ำ</a>') : '')
               + '</div>';
           }
 
           if (isConfirming) {
             out += '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;border:1px solid rgba(232,115,95,0.45);background:rgba(232,115,95,0.1);">'
-              + '<span style="font-size:12.5px;color:var(--danger);font-weight:500;">ยืนยันจบงานและลบไฟล์นี้ออกจากเว็บถาวร? (กู้คืนไม่ได้)</span>'
+              + '<span style="font-size:12.5px;color:var(--danger);font-weight:500;">ยืนยันลบไฟล์นี้ออกจากระบบถาวร?</span>'
               + '<div style="display:flex;gap:6px;">'
-              + '<button type="button" class="sd-btn danger" data-sd="finish-confirm" data-path="' + escapeHtml(f.pathname) + '" style="min-height:32px;">ยืนยันลบออกทันที</button>'
+              + '<button type="button" class="sd-btn danger" data-sd="finish-confirm" data-path="' + escapeHtml(f.pathname) + '" style="min-height:32px;">ยืนยันลบ</button>'
               + '<button type="button" class="sd-btn" data-sd="finish-cancel" style="min-height:32px;">ยกเลิก</button>'
               + '</div></div>';
           } else {
             out += '<div class="sd-file-actions">'
               + '<button type="button" class="sd-btn primary" data-sd="download" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
-              + (busy === 'downloading' ? 'กำลังสร้างลิงก์โหลด…' : '↓ ดาวน์โหลดไฟล์')
+              + (busy === 'downloading' ? 'กำลังสร้างลิงก์…' : '↓ ดาวน์โหลด')
               + '</button>'
+              + '<button type="button" class="sd-btn ok" data-sd="dl-finish" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>⚡ โหลดแล้วลบเลย</button>'
               + '<button type="button" class="sd-btn ' + (wasDl ? 'ok' : 'danger') + '" data-sd="finish" data-path="' + escapeHtml(f.pathname) + '" ' + (busy ? 'disabled' : '') + '>'
-              + (busy === 'finishing' ? 'กำลังดีดไฟล์ออก…' : '✓ จบงาน (ดีดไฟล์ออก)')
+              + (busy === 'finishing' ? 'กำลังลบ…' : '✓ จบงาน (ลบ)')
               + '</button>'
               + '</div>';
           }
@@ -1260,44 +1320,12 @@
         }
 
         if (st.loadingList && !st.files.length) {
-          html += '<div class="sd-empty">กำลังโหลดรายการไฟล์ในห้อง…</div>';
+          html += '<div class="sd-empty">กำลังโหลดรายการไฟล์…</div>';
         } else if (!st.files.length) {
-          html += '<div class="sd-empty">ยังไม่มีไฟล์ค้างอยู่ในห้องนี้ · เมื่อกด "จบงาน" ไฟล์จะถูกลบออกจากเซิร์ฟเวอร์ทันที</div>';
+          html += '<div class="sd-empty">ยังไม่มีไฟล์ในห้องนี้ · อัปโหลดหรือกด Ctrl+V วางไฟล์ได้เลย</div>';
         } else {
           html += '<div class="sd-list">';
-          groupedData.groups.forEach(function (grp) {
-            var isRenaming = renamingGroup === grp.title;
-            var isConfirmGrp = confirmGroup === grp.title;
-            html += '<div class="sd-group-box" data-sd-group="' + escapeHtml(grp.title) + '">'
-              + '<div class="sd-group-head">';
-            if (isRenaming) {
-              html += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1;min-width:0;">'
-                + '<input type="text" data-sd="rename-group-input" class="sd-input" maxlength="80" value="' + escapeHtml(renameDraft) + '" style="flex:1 1 180px;min-width:0;min-height:32px;">'
-                + '<button type="button" class="sd-btn primary" data-sd="rename-group-save" data-group="' + escapeHtml(grp.title) + '" style="min-height:32px;padding:0 10px;font-size:12px;">บันทึกชื่อ</button>'
-                + '<button type="button" class="sd-btn" data-sd="rename-group-cancel" style="min-height:32px;padding:0 9px;font-size:12px;">ยกเลิก</button>'
-                + '</div>';
-            } else {
-              html += '<div class="sd-group-title"><span>📁</span><span>' + escapeHtml(grp.title) + '</span>'
-                + '<span class="sd-group-badge">' + grp.files.length + ' ไฟล์ · ' + escapeHtml(formatBytes(grp.totalBytes)) + '</span></div>';
-              if (isConfirmGrp) {
-                html += '<div style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;">'
-                  + '<span style="font-size:12px;color:var(--danger);">ลบทั้ง ' + grp.files.length + ' ไฟล์ในกลุ่มนี้?</span>'
-                  + '<button type="button" class="sd-btn danger" data-sd="finish-group-confirm" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 10px;font-size:11.5px;">ยืนยันลบทั้งกลุ่ม</button>'
-                  + '<button type="button" class="sd-btn" data-sd="finish-group-cancel" style="min-height:30px;padding:0 9px;font-size:11.5px;">ยกเลิก</button>'
-                  + '</div>';
-              } else {
-                html += '<div style="display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;">'
-                  + '<button type="button" class="sd-btn" data-sd="rename-group" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 9px;font-size:11.5px;">✎ แก้ชื่อ</button>'
-                  + '<button type="button" class="sd-btn" data-sd="ungroup-all" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 9px;font-size:11.5px;">แยกกลุ่ม</button>'
-                  + '<button type="button" class="sd-btn danger" data-sd="finish-group" data-group="' + escapeHtml(grp.title) + '" style="min-height:30px;padding:0 10px;font-size:11.5px;">✓ จบงานกลุ่มนี้</button>'
-                  + '</div>';
-              }
-            }
-            html += '</div><div class="sd-group-body">';
-            grp.files.forEach(function (f) { html += renderFileCard(f); });
-            html += '</div></div>';
-          });
-          groupedData.ungrouped.forEach(function (f) { html += renderFileCard(f); });
+          st.files.forEach(function (f) { html += renderFileCard(f); });
           html += '</div>';
         }
       }
@@ -1384,20 +1412,12 @@
       var joinRoomBtn = container.querySelector('[data-sd="join-room"]');
       if (joinRoomBtn) joinRoomBtn.addEventListener('click', submitRoom);
 
-      var nameIn = container.querySelector('[data-sd="name-input"]');
-      if (nameIn) {
-        nameIn.addEventListener('input', function () { nameDraft = nameIn.value; });
-        nameIn.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter') { editingName = false; nameDraft = ''; session.setName(nameIn.value); }
-        });
-      }
-      var saveNameBtn = container.querySelector('[data-sd="save-name"]');
-      if (saveNameBtn && nameIn) saveNameBtn.addEventListener('click', function () { editingName = false; nameDraft = ''; session.setName(nameIn.value); });
-      var editNameBtn = container.querySelector('[data-sd="edit-name"]');
-      if (editNameBtn) editNameBtn.addEventListener('click', function () {
-        editingName = true; nameDraft = st.name; render();
-        var ni = container.querySelector('[data-sd="name-input"]');
-        if (ni) { ni.focus(); ni.select(); }
+      var toggleSoundBtn = container.querySelector('[data-sd="toggle-sound"]');
+      if (toggleSoundBtn) toggleSoundBtn.addEventListener('click', function () {
+        soundOn = !soundOn;
+        try { localStorage.setItem(SOUND_STORAGE_KEY, soundOn ? '1' : '0'); } catch (e) {}
+        if (soundOn) playArrivalChime();
+        render();
       });
 
       var refreshBtn = container.querySelector('[data-sd="refresh"]');
@@ -1419,12 +1439,6 @@
         textIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') doSendText(); });
       }
 
-      var groupIn = container.querySelector('[data-sd="group-input"]');
-      if (groupIn) groupIn.addEventListener('input', function () { groupDraft = groupIn.value; });
-
-      var noteIn = container.querySelector('[data-sd="note-input"]');
-      if (noteIn) noteIn.addEventListener('input', function () { noteDraft = noteIn.value; });
-
       var dz = container.querySelector('[data-sd="dropzone"]');
       if (dz) {
         dz.addEventListener('click', function () { hiddenFileInput.value = ''; hiddenFileInput.click(); });
@@ -1435,117 +1449,10 @@
           e.preventDefault();
           dz.classList.remove('is-drag');
           if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-            var n = noteDraft, g = groupDraft; noteDraft = '';
-            session.uploadFiles(e.dataTransfer.files, n, g).then(function (res) { if (res && res.error) flash(res.error); });
+            session.uploadFiles(e.dataTransfer.files, '', '').then(function (res) { if (res && res.error) flash(res.error); });
           }
         });
       }
-
-      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="select-file"]'), function (cb) {
-        cb.addEventListener('change', function () {
-          var p = cb.getAttribute('data-path');
-          if (cb.checked) selectedPaths[p] = true; else delete selectedPaths[p];
-          render();
-        });
-      });
-
-      var selGroupIn = container.querySelector('[data-sd="sel-group-input"]');
-      function applySelectedGroup() {
-        var paths = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
-        var title = String(selGroupDraft || '').trim();
-        if (!paths.length) return;
-        if (!title) { flash('กรุณาพิมพ์ชื่อกรุ๊ป / หัวข้องานก่อน'); if (selGroupIn) selGroupIn.focus(); return; }
-        session.setGroup(paths, title).then(function (res) {
-          if (res && res.error) flash(res.error);
-          else { selectedPaths = {}; selGroupDraft = ''; flash('📁 จัดกลุ่ม ' + paths.length + ' ไฟล์ไว้ใน "' + title + '" แล้ว'); }
-        });
-      }
-      if (selGroupIn) {
-        selGroupIn.addEventListener('input', function () { selGroupDraft = selGroupIn.value; });
-        selGroupIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') applySelectedGroup(); });
-      }
-      var applyGroupBtn = container.querySelector('[data-sd="apply-group"]');
-      if (applyGroupBtn) applyGroupBtn.addEventListener('click', applySelectedGroup);
-
-      var ungroupSelBtn = container.querySelector('[data-sd="ungroup-sel"]');
-      if (ungroupSelBtn) ungroupSelBtn.addEventListener('click', function () {
-        var paths = Object.keys(selectedPaths).filter(function (p) { return selectedPaths[p]; });
-        if (!paths.length) return;
-        session.setGroup(paths, '').then(function (res) {
-          if (res && res.error) flash(res.error);
-          else { selectedPaths = {}; selGroupDraft = ''; flash('✓ แยกไฟล์ออกจากกลุ่มเรียบร้อยแล้ว'); }
-        });
-      });
-
-      var clearSelBtn = container.querySelector('[data-sd="clear-sel"]');
-      if (clearSelBtn) clearSelBtn.addEventListener('click', function () { selectedPaths = {}; selGroupDraft = ''; render(); });
-
-      function pathsInGroup(title) {
-        return st.files.filter(function (f) { return String(f.group || '').trim() === title; }).map(function (f) { return f.pathname; });
-      }
-
-      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="rename-group"]'), function (b) {
-        b.addEventListener('click', function () {
-          renamingGroup = b.getAttribute('data-group') || '';
-          renameDraft = renamingGroup;
-          confirmGroup = '';
-          render();
-          var ri = container.querySelector('[data-sd="rename-group-input"]');
-          if (ri) { ri.focus(); ri.select(); }
-        });
-      });
-      var renameIn = container.querySelector('[data-sd="rename-group-input"]');
-      function commitRenameGroup(oldTitle) {
-        var nextTitle = String(renameDraft || '').trim();
-        if (!nextTitle) { flash('กรุณาใส่ชื่อกรุ๊ป'); return; }
-        var paths = pathsInGroup(oldTitle);
-        renamingGroup = ''; renameDraft = '';
-        if (!paths.length || nextTitle === oldTitle) { render(); return; }
-        session.setGroup(paths, nextTitle).then(function (res) {
-          if (res && res.error) flash(res.error);
-          else flash('✓ เปลี่ยนชื่อกรุ๊ปเป็น "' + nextTitle + '" แล้ว');
-        });
-      }
-      if (renameIn) {
-        renameIn.addEventListener('input', function () { renameDraft = renameIn.value; });
-        renameIn.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter') commitRenameGroup(renamingGroup);
-          else if (e.key === 'Escape') { renamingGroup = ''; renameDraft = ''; render(); }
-        });
-      }
-      var renameSaveBtn = container.querySelector('[data-sd="rename-group-save"]');
-      if (renameSaveBtn) renameSaveBtn.addEventListener('click', function () { commitRenameGroup(renameSaveBtn.getAttribute('data-group') || ''); });
-      var renameCancelBtn = container.querySelector('[data-sd="rename-group-cancel"]');
-      if (renameCancelBtn) renameCancelBtn.addEventListener('click', function () { renamingGroup = ''; renameDraft = ''; render(); });
-
-      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="ungroup-all"]'), function (b) {
-        b.addEventListener('click', function () {
-          var title = b.getAttribute('data-group') || '';
-          var paths = pathsInGroup(title);
-          if (!paths.length) return;
-          session.setGroup(paths, '').then(function (res) {
-            if (res && res.error) flash(res.error);
-            else flash('✓ แยกกรุ๊ป "' + title + '" กลับเป็นรายการปกติแล้ว');
-          });
-        });
-      });
-
-      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="finish-group"]'), function (b) {
-        b.addEventListener('click', function () { confirmGroup = b.getAttribute('data-group') || ''; renamingGroup = ''; render(); });
-      });
-      var finishGrpCancel = container.querySelector('[data-sd="finish-group-cancel"]');
-      if (finishGrpCancel) finishGrpCancel.addEventListener('click', function () { confirmGroup = ''; render(); });
-      var finishGrpConfirm = container.querySelector('[data-sd="finish-group-confirm"]');
-      if (finishGrpConfirm) finishGrpConfirm.addEventListener('click', function () {
-        var title = finishGrpConfirm.getAttribute('data-group') || '';
-        var paths = pathsInGroup(title);
-        confirmGroup = '';
-        if (!paths.length) { render(); return; }
-        session.finishMany(paths, title).then(function (res) {
-          if (res && res.error) flash(res.error);
-          else flash('✓ จบงานกลุ่ม "' + title + '" และลบไฟล์ออกแล้ว');
-        });
-      });
 
       var pickBtn = container.querySelector('[data-sd="pick-files"]');
       if (pickBtn) pickBtn.addEventListener('click', function (e) { e.stopPropagation(); hiddenFileInput.value = ''; hiddenFileInput.click(); });
@@ -1561,6 +1468,22 @@
           session.downloadFile(f).then(function (res) {
             if (res && res.error) flash(res.error);
             else flash('⬇️ เริ่มดาวน์โหลด ' + f.name + ' แล้ว');
+          });
+        });
+      });
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="dl-finish"]'), function (b) {
+        b.addEventListener('click', function () {
+          var f = byPath(b.getAttribute('data-path'));
+          if (!f) return;
+          session.downloadFile(f).then(function (res) {
+            if (res && res.error) { flash(res.error); return; }
+            flash('⚡ กำลังดาวน์โหลด ' + f.name + ' — จะลบออกอัตโนมัติใน 1.5 วิ');
+            setTimeout(function () {
+              session.finishFile(f, true).then(function (finRes) {
+                if (finRes && finRes.ok) flash('✓ โหลดและลบ ' + f.name + ' เรียบร้อยแล้ว');
+              });
+            }, 1500);
           });
         });
       });
@@ -1636,6 +1559,7 @@
       session: session,
       destroy: function () {
         if (noticeTimer) clearTimeout(noticeTimer);
+        if (typeof window !== 'undefined') window.removeEventListener('paste', onGlobalPaste);
         session.destroy();
         container.innerHTML = '';
       }
