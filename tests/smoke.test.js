@@ -296,10 +296,24 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     await quickBtn.waitFor({ timeout: 5000 });
     await quickBtn.click();
 
-    /* All 7 quick-fill fields must be checked; tank type must remain unchecked */
+    /* In unlocked mode, manual fields sit in the first section and quick-fill fields sit in the second */
+    const sectionOrder = await page.evaluate(() => {
+      const secs = Array.from(document.querySelectorAll('section'));
+      return {
+        headings: secs.map((s) => (s.querySelector('h2')?.textContent || '').trim()),
+        firstHasTankNo: !!secs[0]?.querySelector('#fld_mi_fire_ext_tank_no'),
+        firstHasType: !!secs[0]?.querySelector('input[name="fld_mi_fire_ext_type"]')
+      };
+    });
+    assert.strictEqual(sectionOrder.headings[0], 'กรอกเอง / ข้อที่ต้องระบุ');
+    assert.strictEqual(sectionOrder.headings[1], 'รายการตรวจเร็ว — ปกติ 8 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)');
+    assert.strictEqual(sectionOrder.firstHasTankNo, true);
+    assert.strictEqual(sectionOrder.firstHasType, true);
+
+    /* All 8 quick-fill fields (including สลัก: มี) must be checked; tank type must remain unchecked */
     const checkedLabels = await page.evaluate(() => {
       const ids = [
-        'mi_fire_ext_size', 'mi_fire_ext_condition', 'mi_fire_ext_gauge',
+        'mi_fire_ext_size', 'mi_fire_ext_condition', 'mi_fire_ext_gauge', 'mi_fire_ext_pin',
         'mi_fire_ext_weight', 'mi_fire_ext_hose', 'mi_fire_ext_obstruction',
         'mi_fire_ext_label', 'mi_fire_ext_type'
       ];
@@ -313,6 +327,7 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(checkedLabels.mi_fire_ext_size, '10');
     assert.strictEqual(checkedLabels.mi_fire_ext_condition, 'ปกติ');
     assert.strictEqual(checkedLabels.mi_fire_ext_gauge, 'อยู่ในเกจวัด (สีเขียว)');
+    assert.strictEqual(checkedLabels.mi_fire_ext_pin, 'มี');
     assert.strictEqual(checkedLabels.mi_fire_ext_weight, 'ปกติ');
     assert.strictEqual(checkedLabels.mi_fire_ext_hose, 'ปกติ');
     assert.strictEqual(checkedLabels.mi_fire_ext_obstruction, 'ไม่มี');
