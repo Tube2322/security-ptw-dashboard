@@ -968,6 +968,13 @@
       '.sd-file-card:hover { border-color: var(--line-2); }',
       '.sd-file-card.is-dl { border-color: rgba(63,191,143,0.42); }',
       '.sd-file-card.is-sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); }',
+      '@keyframes sd-card-in { 0% { opacity: 0; transform: translateY(-6px); background: rgba(63,191,143,0.16); border-color: rgba(63,191,143,0.65); box-shadow: 0 0 0 3px rgba(63,191,143,0.18); } 25% { opacity: 1; transform: translateY(0); background: rgba(63,191,143,0.13); border-color: rgba(63,191,143,0.58); box-shadow: 0 0 0 3px rgba(63,191,143,0.14); } 100% { opacity: 1; transform: translateY(0); background: var(--bg-2); border-color: var(--line); box-shadow: 0 0 0 0 rgba(63,191,143,0); } }',
+      '.sd-file-card.is-new { animation: sd-card-in 2s ease-out; border-color: rgba(63,191,143,0.55); }',
+      '.sd-new-badge { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 700; line-height: 1.5; background: rgba(63,191,143,0.18); color: var(--ok); border: 1px solid rgba(63,191,143,0.45); vertical-align: middle; }',
+      '.sd-status-strip { display: flex; flex-direction: column; gap: 7px; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-2); }',
+      '.sd-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }',
+      '.sd-cap-track { height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }',
+      '.sd-cap-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 260ms ease, background 200ms ease; }',
       '.sd-up-meta { display: flex; flex-wrap: wrap; gap: 8px; }',
       '.sd-up-meta .sd-input { flex: 1 1 220px; min-width: 0; }',
       '.sd-chk { width: 18px; height: 18px; margin-top: 12px; flex: none; accent-color: var(--accent); cursor: pointer; }',
@@ -1020,6 +1027,25 @@
     var noticeTimer = null;
     var confirmAll = false;
     var lastState = null;
+    var lastRoom = initialRoom;
+    var initializedList = false;
+    var knownPaths = {};
+    var freshPaths = {};
+    var freshTimer = null;
+
+    function markFresh(pathname) {
+      if (!pathname) return;
+      freshPaths[pathname] = Date.now() + 2400;
+      if (freshTimer) clearTimeout(freshTimer);
+      freshTimer = setTimeout(function () {
+        var now = Date.now();
+        var changed = false;
+        Object.keys(freshPaths).forEach(function (k) {
+          if (freshPaths[k] <= now) { delete freshPaths[k]; changed = true; }
+        });
+        if (changed) render();
+      }, 2450);
+    }
 
     var hiddenFileInput = document.createElement('input');
     hiddenFileInput.type = 'file';
@@ -1053,6 +1079,27 @@
         }
       },
       onState: function (st) {
+        if (st.room !== lastRoom) {
+          lastRoom = st.room;
+          initializedList = false;
+          knownPaths = {};
+          freshPaths = {};
+        }
+        if (Array.isArray(st.files)) {
+          if (initializedList) {
+            st.files.forEach(function (f) {
+              if (f && f.pathname && !knownPaths[f.pathname]) markFresh(f.pathname);
+            });
+          }
+          if (!st.loadingList) {
+            initializedList = true;
+            var nextKnown = {};
+            st.files.forEach(function (f) {
+              if (f && f.pathname) nextKnown[f.pathname] = true;
+            });
+            knownPaths = nextKnown;
+          }
+        }
         lastState = st;
         render();
       }
@@ -1254,36 +1301,49 @@
         html += '</div>';
       }
 
-      /* 7. Waiting Files Queue (Clean flat list, Download / Download+Delete / Finish) */
+      /* 7. Waiting Files Queue (Compact status strip + Download / Download+Delete / Finish) */
       if (hasValidRoom) {
-        html += '<div class="sd-queue-head">'
-          + '<div style="font-weight:600;font-size:14px;">รายการไฟล์ในห้องนี้'
-          + (st.files.length ? (' <span style="font-weight:400;color:var(--muted);font-size:12.5px;">(' + st.files.length + ' ไฟล์ · รวม ' + escapeHtml(formatBytes(st.totalBytes)) + ')</span>') : '')
+        var activeCap = st.maxFileBytes || (st.provider === 'cf-kv' ? 24 * 1024 * 1024 : MAX_FILE_BYTES);
+        var largestFile = st.files.reduce(function (m, x) { return Math.max(m, Number(x.size) || 0); }, 0);
+        var capPct = largestFile > 0 ? Math.max(4, Math.min(100, Math.round((largestFile / activeCap) * 100))) : 0;
+        var capColor = capPct > 90 ? 'var(--danger)' : capPct >= 75 ? 'var(--warn)' : 'var(--accent)';
+        var capText = st.files.length
+          ? (st.files.length + ' ไฟล์ · รวม ' + formatBytes(st.totalBytes) + ' / สูงสุด ' + formatBytes(activeCap) + ' ต่อไฟล์')
+          : ('0 ไฟล์ · สูงสุด ' + formatBytes(activeCap) + ' ต่อไฟล์');
+
+        html += '<div class="sd-status-strip">'
+          + '<div class="sd-status-row">'
+          + '<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;min-width:0;">'
+          + '<span style="font-weight:600;font-size:13.5px;color:var(--text);">รายการไฟล์ในห้องนี้</span>'
+          + '<span class="sd-mono" style="font-size:11.5px;color:var(--muted);">' + escapeHtml(capText) + '</span>'
           + '</div>';
         if (st.files.length > 1) {
           if (confirmAll) {
             html += '<div style="display:inline-flex;gap:6px;align-items:center;">'
               + '<span style="font-size:12px;color:var(--danger);">ลบทุกไฟล์?</span>'
-              + '<button type="button" class="sd-btn danger" data-sd="confirm-all" style="min-height:30px;padding:0 10px;font-size:11.5px;">ยืนยันลบทั้งหมด</button>'
-              + '<button type="button" class="sd-btn" data-sd="cancel-all" style="min-height:30px;padding:0 9px;font-size:11.5px;">ยกเลิก</button>'
+              + '<button type="button" class="sd-btn danger" data-sd="confirm-all" style="min-height:28px;padding:0 10px;font-size:11.5px;">ยืนยันลบทั้งหมด</button>'
+              + '<button type="button" class="sd-btn" data-sd="cancel-all" style="min-height:28px;padding:0 9px;font-size:11.5px;">ยกเลิก</button>'
               + '</div>';
           } else {
-            html += '<button type="button" class="sd-btn danger" data-sd="ask-all" style="min-height:30px;padding:0 10px;font-size:11.5px;">🧹 ลบทั้งหมด</button>';
+            html += '<button type="button" class="sd-btn danger" data-sd="ask-all" style="min-height:28px;padding:0 10px;font-size:11.5px;">🧹 ลบทั้งหมด</button>';
           }
         }
-        html += '</div>';
+        html += '</div>'
+          + '<div class="sd-cap-track" title="เทียบกับขนาดไฟล์สูงสุดต่อไฟล์"><div class="sd-cap-fill" style="width:' + capPct + '%;background:' + capColor + ';"></div></div>'
+          + '</div>';
 
         function renderFileCard(f) {
           var ft = fileIconFor(f.name);
           var busy = st.busyPaths[f.pathname];
           var wasDl = !!st.downloadedLocal[f.pathname];
           var isConfirming = st.confirmFinishPath === f.pathname;
+          var isNew = !!(freshPaths[f.pathname] && freshPaths[f.pathname] > Date.now());
 
-          var out = '<div class="sd-file-card ' + (wasDl ? 'is-dl' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
+          var out = '<div class="sd-file-card ' + (wasDl ? 'is-dl ' : '') + (isNew ? 'is-new' : '') + '" data-sd-file="' + escapeHtml(f.pathname) + '">'
             + '<div class="sd-file-top">'
             + '<div class="sd-ftype"><span class="sd-ftype-ico">' + ft.icon + '</span><span class="sd-ftype-tag">' + escapeHtml(ft.tag) + '</span></div>'
             + '<div class="sd-file-meta">'
-            + '<div class="sd-file-name">' + escapeHtml(f.name) + '</div>'
+            + '<div class="sd-file-name">' + escapeHtml(f.name) + (isNew ? '<span class="sd-new-badge">ใหม่</span>' : '') + '</div>'
             + '<div class="sd-file-sub">'
             + '<span class="sd-size-tag">' + escapeHtml(formatBytes(f.size)) + '</span>'
             + '<span>' + escapeHtml(formatTimeAgo(f.uploadedAt)) + '</span>'
@@ -1559,6 +1619,7 @@
       session: session,
       destroy: function () {
         if (noticeTimer) clearTimeout(noticeTimer);
+        if (freshTimer) clearTimeout(freshTimer);
         if (typeof window !== 'undefined') window.removeEventListener('paste', onGlobalPaste);
         session.destroy();
         container.innerHTML = '';
