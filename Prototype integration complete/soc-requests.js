@@ -1049,10 +1049,92 @@
     return cases.length;
   }
 
+  function parseCsvRows(text) {
+    const rows = []; let row = [], cur = '', inQ = false;
+    const s = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inQ) {
+        if (c === '"' && s[i + 1] === '"') { cur += '"'; i++; }
+        else if (c === '"') inQ = false;
+        else cur += c;
+      } else {
+        if (c === '"') inQ = true;
+        else if (c === ',') { row.push(cur); cur = ''; }
+        else if (c === '\r' && s[i + 1] === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; i++; }
+        else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+        else cur += c;
+      }
+    }
+    if (cur || row.length) { row.push(cur); rows.push(row); }
+    return rows;
+  }
+
+  function parseTeamsTimestamp(str) {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*(AM|PM)$/i.exec(String(str || '').trim());
+    if (m) {
+      let hr = Number(m[4]);
+      const ap = m[7].toUpperCase();
+      if (ap === 'PM' && hr < 12) hr += 12;
+      if (ap === 'AM' && hr === 12) hr = 0;
+      const p = n => String(n).padStart(2, '0');
+      const iso = m[3] + '-' + p(m[1]) + '-' + p(m[2]) + ' ' + p(hr) + ':' + m[5] + ':' + m[6];
+      return { iso, date: iso.slice(0, 10), ms: Date.parse(iso.replace(' ', 'T') + '+07:00') };
+    }
+    return parseFormTimestamp(str);
+  }
+
+  /* Parse Microsoft Teams Approvals CSV export into standard email objects for reconcileRequests() */
+  function parseTeamsCsv(csvText, filename) {
+    const rows = parseCsvRows(csvText);
+    if (rows.length < 2) return [];
+    const hdr = rows[0].map(h => cleanStr(h).toLowerCase());
+    const idx = name => hdr.indexOf(name);
+    const cTitle = idx('title'), cDet = idx('details'), cStat = idx('status');
+    const cStage = idx('stage'), cAt = idx('create at'), cBy = idx('sent by'), cTo = idx('sent to');
+    if (cTitle < 0 || cDet < 0) return [];
+    const out = [];
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.length < 2 || !cleanStr(r[cTitle])) continue;
+      const title = cleanStr(r[cTitle]);
+      const details = String(r[cDet] || '').replace(/\r\n/g, '\n').trim();
+      const status = cStat >= 0 ? cleanStr(r[cStat]) : '';
+      const stage = cStage >= 0 ? cleanStr(r[cStage]) : '';
+      const dt = parseTeamsTimestamp(cAt >= 0 ? r[cAt] : '');
+      const sentBy = cBy >= 0 ? cleanStr(r[cBy]) : '';
+      const sentTo = cTo >= 0 ? cleanStr(r[cTo]) : '';
+      let stageBlock = '';
+      if (stage) {
+        const parts = stage.split('|').map(x => cleanStr(x));
+        const apName = parts[0] || '';
+        const apAct = parts[2] || status;
+        const apNote = parts.slice(3).join(' | ').replace(/^Comment\s*:\s*/i, '');
+        const emoji = /approve/i.test(apAct) ? '✅' : /reject/i.test(apAct) ? '❌' : '⏳';
+        const actLabel = /approve/i.test(apAct) ? 'Approve' : /reject/i.test(apAct) ? 'Reject' : 'รออนุมัติ';
+        stageBlock = '\n' + emoji + '\n' + actLabel + (apName ? '\n' + apName : '') + (apNote ? '\nหมายเหตุ: ' + apNote : '');
+      } else if (status) {
+        stageBlock = '\n' + (/approved/i.test(status) ? '✅\nApprove' : /rejected/i.test(status) ? '❌\nReject' : '⏳\nรออนุมัติ');
+      }
+      out.push({
+        filename: filename || 'teams-approvals.csv',
+        messageId: 'teams-csv:' + i + ':' + dt.iso + ':' + title.slice(0, 24),
+        subject: title,
+        from: sentBy,
+        to: sentTo,
+        dtMs: dt.ms,
+        dtIso: dt.iso,
+        date: dt.date,
+        body: details + stageBlock
+      });
+    }
+    return out;
+  }
+
   const api = {
     TOPICS, TOPIC_MAP, STATUS_TH,
     fmtThaiMonth, fmtThaiDateTime, parseFormTimestamp, normKey,
-    decodeRfc2047, parseEmlBytes, unzipEntries, unzipEmlEntries, readXlsxRows,
+    decodeRfc2047, parseEmlBytes, parseTeamsCsv, unzipEntries, unzipEmlEntries, readXlsxRows,
     detectFormTopic, parseFormRows, classifyEmail,
     reconcileRequests, buildComparisonWorkbook, formatStepsSummary
   };

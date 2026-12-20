@@ -180,3 +180,21 @@ test('reconcileRequests pairs all 3 workflows, handles plate province normalizat
   assert.strictEqual(written, 3);
   assert.deepStrictEqual(wb.worksheets.map(w => w.name), ['สรุปภาพรวม', '1. จองที่จอดรถ', '2. Access Control', '3. ขอข้อมูล CCTV']);
 });
+
+test('parseTeamsCsv converts Microsoft Teams Approvals CSV rows and reconciles with MS Forms', () => {
+  const csv = [
+    '\uFEFFTitle,Details,File,Status,Stage,Source,Create at,Sent by,Sent to,Custom reponses',
+    '"🅿️ขออนุมัติจองที่จอดรถโรงพยาบาลพญาไท บ่อวิน","ผู้จอง 👤 เบญจมาท มิตรเดช\n👤 ชื่อ : สุกัญญา แจ่มสว่าง\n📅 วันที่จอง : 2026-03-30\n🚘 ทะเบียนรถ : 6ขบ8514 กทม.",,Approved,"Asdet Makkvan | 3/29/2026 1:30:12 PM | Approve | Comment: ด้านหน้าครับ",,3/29/2026 5:43:59 PM,Asdet Makkvan,Asdet Makkvan,'
+  ].join('\r\n');
+  const emails = R.parseTeamsCsv(csv, 'approvals.csv');
+  assert.strictEqual(emails.length, 1);
+  assert.strictEqual(emails[0].dtIso, '2026-03-29 17:43:59');
+  const forms = R.parseFormRows([
+    ['ID', 'Start time', 'Completion time', 'Email', 'Name', 'ชื่อ-สกุล', 'ตำแหน่ง', 'แผนก', 'อีเมล', 'ชื่อ - สกุล  ผู้เข้ามาใช้บริการ ', 'วันที่จองที่จอดรถ', 'จำนวนช่องที่จอง', 'ป้ายทะเบียน', 'ยี่ห้อ', 'ลักษณะรถ', 'สีของรถ', 'เวลาที่มาถึง', 'เวลาออกจาก', 'สาเหตุที่เข้ามาใช้บริการ'],
+    [25, '2026-03-29 17:40:00', '2026-03-29 17:43:00', 'anonymous', '', 'เบญจมาท มิตรเดช', 'หน.', 'VIP', '', 'สุกัญญา แจ่มสว่าง', '2026-03-30', 1, '6ขบ8514 กทม.', 'Yaris', 'เก๋ง', 'ขาว', '11.00', '12.00', 'กายภาพ']
+  ]).rows;
+  const res = R.reconcileRequests(forms, emails);
+  assert.strictEqual(res.cases.length, 1);
+  assert.strictEqual(res.cases[0].emailCount, 1);
+  assert.strictEqual(res.cases[0].status, 'approved');
+});
