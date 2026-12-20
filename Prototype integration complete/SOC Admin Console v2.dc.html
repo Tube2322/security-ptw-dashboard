@@ -33,7 +33,7 @@
 <script src="./soc-cctv.js?v=20261206a"></script>
 <script src="./soc-acc.js?v=20261125b"></script>
 <script src="./soc-drop.js?v=20261220b"></script>
-<script src="./soc-requests.js?v=20261212d"></script>
+<script src="./soc-requests.js?v=20261220a"></script>
 <script src="./soc-guard-kpi.js?v=20261217c"></script>
 <style>
   :root {
@@ -2506,8 +2506,8 @@
                   <div style="font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.5;">นำเข้าไฟล์ .xlsx (จองที่จอดรถ / Access Control / ขอข้อมูล CCTV) พร้อมไฟล์อีเมล .zip หรือ .eml — ระบบจะคัดเมลทั่วไปออก จับคู่คำขอ↔อีเมลทุกฉบับให้อัตโนมัติ</div>
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-                  <label style="display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">⬆ เพิ่มไฟล์ (.xlsx / .zip / .eml)
-                    <input type="file" multiple accept=".xlsx,.zip,.eml" onChange="{{ req.pickFiles }}" style="display: none;">
+                  <label style="display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 600;">⬆ เพิ่มไฟล์ (.xlsx / .zip / .csv)
+                    <input type="file" multiple accept=".xlsx,.zip,.eml,.csv" onChange="{{ req.pickFiles }}" style="display: none;">
                   </label>
                   <button onClick="{{ req.openDrop }}" disabled="{{ req.busy }}" style="min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 500;">📦 ดึงจาก SOC Drop</button>
                   <sc-if value="{{ req.canExport }}" hint-placeholder-val="{{ false }}">
@@ -2552,7 +2552,7 @@
                 </div>
                 <sc-if value="{{ req.drop.loading }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--muted);">กำลังเช็กรายการไฟล์ในห้องทีม…</div></sc-if>
                 <sc-if value="{{ req.drop.error }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--danger);">{{ req.drop.error }}</div></sc-if>
-                <sc-if value="{{ req.drop.empty }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--muted);">ไม่พบไฟล์ .xlsx / .zip / .eml ในห้องทีม SOC Drop</div></sc-if>
+                <sc-if value="{{ req.drop.empty }}" hint-placeholder-val="{{ false }}"><div style="font-size: 13px; color: var(--muted);">ไม่พบไฟล์ .xlsx / .zip / .eml / .csv ในห้องทีม SOC Drop</div></sc-if>
                 <div style="display: flex; flex-direction: column; gap: 6px;">
                   <sc-for list="{{ req.drop.files }}" as="df" hint-placeholder-count="4">
                     <label style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; font-size: 13px;">
@@ -8604,6 +8604,10 @@ class Component extends DCLogic {
           }
         } else if (low.endsWith('.eml')) {
           newEmails.push(rq.parseEmlBytes(ent.bytes, ent.name));
+        } else if (low.endsWith('.csv') && rq.parseTeamsCsv) {
+          this.setState({ reqBusyText: 'กำลังอ่านไฟล์ Teams Approvals CSV: ' + ent.name + '…' });
+          const csvText = new TextDecoder('utf-8').decode(ent.bytes);
+          rq.parseTeamsCsv(csvText, ent.name).forEach(em => newEmails.push(em));
         }
       }
       /* Merge cleanly with existing forms + emails without duplicating IDs */
@@ -8633,7 +8637,7 @@ class Component extends DCLogic {
     try {
       const res = await this.core().dropTeamApi('list');
       if (res.error) throw new Error(res.error);
-      const list = (res.files || []).filter(f => /\.(xlsx|zip|eml)$/i.test(f.filename || f.pathname || '')).map(f => ({
+      const list = (res.files || []).filter(f => /\.(xlsx|zip|eml|csv)$/i.test(f.filename || f.pathname || '')).map(f => ({
         pathname: f.pathname,
         name: f.filename || f.pathname.split('/').pop(),
         size: Number(f.size) || 0,
