@@ -701,7 +701,15 @@ class Component extends DCLogic {
       this.setState({ quickCodeInput: v });
     }
   };
-  quickConfig(mod) {
+  fireExitLockDefault(values) {
+    const v = values || {};
+    const door = String(v.mi_fire_exit_door || '').trim();
+    const floor = String(v.mi_fire_exit_floor || '').trim();
+    if (door === 'ST 1 (ประตูกลาง)') return 'ไม่ล็อค';
+    if (door === 'ST 5 (หลังห้อง CCTV)' && /(^|\D)3(\D|$)/.test(floor)) return 'ไม่ล็อค';
+    return 'ล็อค';
+  }
+  quickConfig(mod, values) {
     if (mod === 'monthly_inspection_fire_extinguisher') {
       return {
         title: '⚡ ปุ่มตรวจเร็วถังดับเพลิง',
@@ -735,6 +743,22 @@ class Component extends DCLogic {
         }
       };
     }
+    if (mod === 'monthly_inspection_fire_exit') {
+      const lockVal = this.fireExitLockDefault(values || this.state.values);
+      return {
+        title: '⚡ ปุ่มตรวจเร็วประตูหนีไฟ',
+        desc: 'ติ๊กปกติ 6 ข้อ (สิ่งกีดขวาง, ผลักจากด้านใน, เสียงแจ้งเตือน, ล็อคด้านนอก, ป้าย, ชำรุด) · ST 1 และ ST 5 ชั้น 3 จะตั้งเป็นไม่ล็อคอัตโนมัติ',
+        sectionTitle: 'รายการตรวจเร็ว — ปกติ 6 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)',
+        preset: {
+          mi_fire_exit_obstruction: 'ไม่มี',
+          mi_fire_exit_push_open: 'ได้',
+          mi_fire_exit_alarm: 'มี',
+          mi_fire_exit_lock_outside: lockVal,
+          mi_fire_exit_sign: 'มี',
+          mi_fire_exit_damaged: 'ไม่ชำรุด'
+        }
+      };
+    }
     return null;
   }
   applyFireQuick = () => {
@@ -764,6 +788,14 @@ class Component extends DCLogic {
           values.mi_fire_ext_tank_no = '';
         }
         delete errors.mi_fire_ext_tank_no;
+      }
+      if (s.quickUnlocked && s.module === 'monthly_inspection_fire_exit' && (id === 'mi_fire_exit_door' || id === 'mi_fire_exit_floor')) {
+        const oldDef = this.fireExitLockDefault(s.values);
+        const newDef = this.fireExitLockDefault(values);
+        if (values.mi_fire_exit_lock_outside === oldDef && newDef !== oldDef) {
+          values.mi_fire_exit_lock_outside = newDef;
+          delete errors.mi_fire_exit_lock_outside;
+        }
       }
       return { values, errors, banner: '' };
     });
