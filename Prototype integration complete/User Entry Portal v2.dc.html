@@ -191,8 +191,8 @@
             <sc-if value="{{ showFireQuick }}" hint-placeholder-val="{{ false }}">
               <div style="padding: 12px 14px; border-radius: 14px; border: 1px solid var(--accent-line); background: var(--accent-soft); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
                 <div style="min-width: 0; flex: 1 1 190px;">
-                  <div style="font-size: 14px; font-weight: 600; color: var(--accent);">⚡ ปุ่มตรวจเร็วถังดับเพลิง</div>
-                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">ติ๊กปกติ 8 ข้อ (ขนาด 10, สภาพถัง, เกจวัด, สลัก, น้ำหนัก, สายฉีด, สิ่งกีดขวาง, ป้าย) · ข้อที่ต้องกรอกเองอยู่ด้านบน</div>
+                  <div style="font-size: 14px; font-weight: 600; color: var(--accent);">{{ quickTitle }}</div>
+                  <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">{{ quickDesc }}</div>
                 </div>
                 <button type="button" onClick="{{ applyFireQuick }}" style="min-height: 44px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--accent-line); background: var(--accent); color: #ffffff; font-size: 14px; font-weight: 600; cursor: pointer; flex: none;">✓ ปกติทั้งหมด</button>
               </div>
@@ -701,21 +701,46 @@ class Component extends DCLogic {
       this.setState({ quickCodeInput: v });
     }
   };
-  fireQuickPreset() {
-    return {
-      mi_fire_ext_size: '10',
-      mi_fire_ext_condition: 'ปกติ',
-      mi_fire_ext_gauge: 'อยู่ในเกจวัด (สีเขียว)',
-      mi_fire_ext_pin: 'มี',
-      mi_fire_ext_weight: 'ปกติ',
-      mi_fire_ext_hose: 'ปกติ',
-      mi_fire_ext_obstruction: 'ไม่มี',
-      mi_fire_ext_label: 'ปกติ'
-    };
+  quickConfig(mod) {
+    if (mod === 'monthly_inspection_fire_extinguisher') {
+      return {
+        title: '⚡ ปุ่มตรวจเร็วถังดับเพลิง',
+        desc: 'ติ๊กปกติ 8 ข้อ (ขนาด 10, สภาพถัง, เกจวัด, สลัก, น้ำหนัก, สายฉีด, สิ่งกีดขวาง, ป้าย) · ข้อที่ต้องกรอกเองอยู่ด้านบน',
+        sectionTitle: 'รายการตรวจเร็ว — ปกติ 8 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)',
+        preset: {
+          mi_fire_ext_size: '10',
+          mi_fire_ext_condition: 'ปกติ',
+          mi_fire_ext_gauge: 'อยู่ในเกจวัด (สีเขียว)',
+          mi_fire_ext_pin: 'มี',
+          mi_fire_ext_weight: 'ปกติ',
+          mi_fire_ext_hose: 'ปกติ',
+          mi_fire_ext_obstruction: 'ไม่มี',
+          mi_fire_ext_label: 'ปกติ'
+        }
+      };
+    }
+    if (mod === 'monthly_inspection_acc_door') {
+      return {
+        title: '⚡ ปุ่มตรวจเร็วประตู ACC',
+        desc: 'ติ๊กปกติ 7 ข้อ (เครื่องอ่านบัตร, กลอนไฟฟ้า, แผ่นแม่เหล็ก, ไฟแจ้งเตือน, ล็อคปกติ, กล่องเซ็นเซอร์, Emergency Release) · ข้อที่ต้องกรอกเองอยู่ด้านบน',
+        sectionTitle: 'รายการตรวจเร็ว — ปกติ 7 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)',
+        preset: {
+          mi_acc_reader_status: 'ปกติ',
+          mi_acc_electric_lock: 'ปกติ',
+          mi_acc_magnet: 'ปกติ',
+          mi_acc_alarm_light: 'มีไฟแจ้งเตือน',
+          mi_acc_lock_status: 'ล็อคปกติ',
+          mi_acc_sensor_box: 'ใช้ได้ปกติ',
+          mi_acc_emergency_release: 'ปกติ'
+        }
+      };
+    }
+    return null;
   }
   applyFireQuick = () => {
-    if (!this.state.quickUnlocked || this.state.module !== 'monthly_inspection_fire_extinguisher') return;
-    const preset = this.fireQuickPreset();
+    const q = this.state.quickUnlocked ? this.quickConfig(this.state.module) : null;
+    if (!q) return;
+    const preset = q.preset;
     this.setState(s => {
       const values = Object.assign({}, s.values, preset);
       const errors = Object.assign({}, s.errors);
@@ -1098,14 +1123,15 @@ class Component extends DCLogic {
     const s = this.state;
     if (!(core && s.module && s.phase === 'ready')) return [];
     const base = core.groups(s.module);
-    if (s.module === 'monthly_inspection_fire_extinguisher' && s.quickUnlocked) {
-      const preset = this.fireQuickPreset();
+    const q = s.quickUnlocked ? this.quickConfig(s.module) : null;
+    if (q) {
+      const preset = q.preset;
       const all = core.activeFields(s.module);
       const manual = all.filter(f => !Object.prototype.hasOwnProperty.call(preset, f.fieldId));
       const quick = all.filter(f => Object.prototype.hasOwnProperty.call(preset, f.fieldId));
       const out = [];
       if (manual.length) out.push({ title: 'กรอกเอง / ข้อที่ต้องระบุ', fields: manual });
-      if (quick.length) out.push({ title: 'รายการตรวจเร็ว — ปกติ 8 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)', fields: quick });
+      if (quick.length) out.push({ title: q.sectionTitle, fields: quick });
       return out;
     }
     const combo = this.comboModuleId(s.module);
@@ -1358,7 +1384,9 @@ class Component extends DCLogic {
       quickCodeInput: s.quickCodeInput || '',
       quickUnlocked: !!s.quickUnlocked,
       setQuickCode: this.setQuickCode,
-      showFireQuick: s.view === 'form' && s.phase === 'ready' && s.module === 'monthly_inspection_fire_extinguisher' && !!s.quickUnlocked,
+      showFireQuick: s.view === 'form' && s.phase === 'ready' && !!s.quickUnlocked && !!this.quickConfig(s.module),
+      quickTitle: (this.quickConfig(s.module) || {}).title || '',
+      quickDesc: (this.quickConfig(s.module) || {}).desc || '',
       applyFireQuick: this.applyFireQuick,
 
       activeCode: def ? def.code : '',
