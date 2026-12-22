@@ -389,6 +389,30 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(accCheck.values.mi_acc_lock_status, 'ล็อคปกติ');
     assert.strictEqual(accCheck.values.mi_acc_sensor_box, 'ใช้ได้ปกติ');
     assert.strictEqual(accCheck.values.mi_acc_emergency_release, 'ปกติ');
+
+    /* Fire Exit shares the unlocked quick-fill banner; ST 1 and ST 5 floor 3 default outside lock to ไม่ล็อค */
+    await page.getByRole('button', { name: /กลับ|เลือกประเภท/ }).first().click();
+    const leaveBtn3 = page.getByRole('button', { name: /ออกโดยไม่บันทึก|ทิ้งข้อมูล|ออก/ });
+    if (await leaveBtn3.count()) await leaveBtn3.first().click();
+    await page.getByRole('button', { name: /ประตูหนีไฟ/ }).click();
+    await page.getByRole('button', { name: /ปกติทั้งหมด/ }).waitFor({ timeout: 5000 });
+    const getExitLock = () => page.evaluate(() => {
+      const el = document.querySelector('input[name="fld_mi_fire_exit_lock_outside"]:checked');
+      return el ? (el.closest('label')?.textContent || '').trim() : '';
+    });
+    await page.locator('label', { hasText: 'ST 2 (ประตูด้านหน้า)' }).first().click();
+    await page.locator('#fld_mi_fire_exit_floor').fill('2');
+    await page.getByRole('button', { name: /ปกติทั้งหมด/ }).click();
+    assert.strictEqual(await getExitLock(), 'ล็อค');
+
+    await page.locator('label', { hasText: 'ST 1 (ประตูกลาง)' }).first().click();
+    assert.strictEqual(await getExitLock(), 'ไม่ล็อค');
+
+    await page.locator('label', { hasText: 'ST 5 (หลังห้อง CCTV)' }).first().click();
+    await page.locator('#fld_mi_fire_exit_floor').fill('2');
+    assert.strictEqual(await getExitLock(), 'ล็อค');
+    await page.locator('#fld_mi_fire_exit_floor').fill('3');
+    assert.strictEqual(await getExitLock(), 'ไม่ล็อค');
   } finally {
     await ctx.close();
   }
