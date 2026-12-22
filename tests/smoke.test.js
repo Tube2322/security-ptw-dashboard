@@ -358,6 +358,37 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(hydroState.radios.find((r) => r.label === 'CO2')?.checked, false);
     assert.strictEqual(hydroState.customValue, 'ไฮโดรตอน');
     assert.deepStrictEqual(errors, []);
+
+    /* ACC Door shares the same unlocked quick-fill banner with 7 normal presets */
+    await page.getByRole('button', { name: /กลับ|เลือกประเภท/ }).first().click();
+    const leaveBtn2 = page.getByRole('button', { name: /ออกโดยไม่บันทึก|ทิ้งข้อมูล|ออก/ });
+    if (await leaveBtn2.count()) await leaveBtn2.first().click();
+    await page.getByRole('button', { name: /ประตู ACC/ }).click();
+    await page.getByRole('button', { name: /ปกติทั้งหมด/ }).waitFor({ timeout: 5000 });
+    await page.getByRole('button', { name: /ปกติทั้งหมด/ }).click();
+    const accCheck = await page.evaluate(() => {
+      const ids = [
+        'mi_acc_reader_status', 'mi_acc_electric_lock', 'mi_acc_magnet',
+        'mi_acc_alarm_light', 'mi_acc_lock_status', 'mi_acc_sensor_box',
+        'mi_acc_emergency_release'
+      ];
+      const values = {};
+      ids.forEach((id) => {
+        const el = document.querySelector(`input[name="fld_${id}"]:checked`);
+        values[id] = el ? (el.closest('label')?.textContent || '').trim() : '';
+      });
+      const headings = Array.from(document.querySelectorAll('section')).map((s) => (s.querySelector('h2')?.textContent || '').trim());
+      return { values, headings };
+    });
+    assert.strictEqual(accCheck.headings[0], 'กรอกเอง / ข้อที่ต้องระบุ');
+    assert.strictEqual(accCheck.headings[1], 'รายการตรวจเร็ว — ปกติ 7 ข้อ (ติ๊กแก้ได้หากพบผิดปกติ)');
+    assert.strictEqual(accCheck.values.mi_acc_reader_status, 'ปกติ');
+    assert.strictEqual(accCheck.values.mi_acc_electric_lock, 'ปกติ');
+    assert.strictEqual(accCheck.values.mi_acc_magnet, 'ปกติ');
+    assert.strictEqual(accCheck.values.mi_acc_alarm_light, 'มีไฟแจ้งเตือน');
+    assert.strictEqual(accCheck.values.mi_acc_lock_status, 'ล็อคปกติ');
+    assert.strictEqual(accCheck.values.mi_acc_sensor_box, 'ใช้ได้ปกติ');
+    assert.strictEqual(accCheck.values.mi_acc_emergency_release, 'ปกติ');
   } finally {
     await ctx.close();
   }
