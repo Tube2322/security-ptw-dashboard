@@ -1047,6 +1047,11 @@
       return sb.rpc('entry_existing', { p_module: module, p_day: day })
         .then(function (res) { return res.error ? null : res.data; }, function () { return null; });
     },
+    /* entry portal (guest): door codes already checked this month for ACC so the picker hides duplicates */
+    accCheckedDoors: function (ym) {
+      return sb.rpc('acc_checked_doors', { p_month: ym })
+        .then(function (res) { return res.error ? [] : (Array.isArray(res.data) ? res.data : []); }, function () { return []; });
+    },
     /* dateIndex for one module: { 'YYYY-MM-DD': count } — what the missing-data alert reads */
     dayCounts: function (module) { return state.dateIndex[module] || {}; },
     pendingCount: function () { return pendingRecords().length; },
