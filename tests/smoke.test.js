@@ -341,6 +341,8 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(checkedLabels.mi_fire_ext_obstruction, 'ไม่มี');
     assert.strictEqual(checkedLabels.mi_fire_ext_label, 'ปกติ');
     assert.strictEqual(checkedLabels.mi_fire_ext_type, '');
+    assert.strictEqual(await page.locator('#fld_mi_fire_ext_checker_name').inputValue(), 'เทพภกรณ์');
+    assert.strictEqual(await page.locator('#fld_mi_fire_ext_inspector_name').inputValue(), 'เทพภกรณ์');
 
     /* Clicking ไฮโดรตอน checks only ไฮโดรตอน (not CO2) and fills the อื่นๆ custom text input */
     await page.locator('label', { hasText: 'ไฮโดรตอน' }).first().click();
@@ -389,6 +391,22 @@ test('Fire extinguisher form auto-prefixes tank number from floor and gates quic
     assert.strictEqual(accCheck.values.mi_acc_lock_status, 'ล็อคปกติ');
     assert.strictEqual(accCheck.values.mi_acc_sensor_box, 'ใช้ได้ปกติ');
     assert.strictEqual(accCheck.values.mi_acc_emergency_release, 'ปกติ');
+    assert.strictEqual(await page.locator('#fld_mi_acc_checker_name').inputValue(), 'เทพภกรณ์');
+    assert.strictEqual(await page.locator('#fld_mi_acc_inspector_name').inputValue(), 'เทพภกรณ์');
+
+    /* Wait for acc_checked_doors RPC and confirm checked doors are excluded from the picker */
+    const floor1 = page.locator('label:has(input[name="fld_mi_acc_floor"])', { hasText: /^\s*1\s*$/ }).first();
+    if (await floor1.count()) {
+      await floor1.click();
+      const doorSel = page.locator('#fld_mi_acc_door');
+      if (await doorSel.count()) {
+        const checkedCodes = await page.evaluate(() => window.SOCCore.accCheckedDoors(window.SOCCore.isoDay(new Date()).slice(0, 7)));
+        if (checkedCodes.includes('1-DMC-1')) {
+          const opts = await doorSel.locator('option').allTextContents();
+          assert.strictEqual(opts.some((t) => t.startsWith('1-DMC-1')), false);
+        }
+      }
+    }
 
     /* Fire Exit shares the unlocked quick-fill banner; ST 1 and ST 5 floor 3 default outside lock to ไม่ล็อค */
     await page.getByRole('button', { name: /กลับ|เลือกประเภท/ }).first().click();
