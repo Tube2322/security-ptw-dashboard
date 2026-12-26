@@ -17,6 +17,13 @@
   var PART_SIZE = 8 * 1024 * 1024; /* 8 MB per part */
   var PART_CONCURRENCY = 3;
   var PART_RETRIES = 3;
+  var P2P_CHUNK_SIZE = 64 * 1024; /* 64 KB per WebRTC DataChannel message */
+  var P2P_HIGH_WATER = 2 * 1024 * 1024; /* 2 MB backpressure pause */
+  var P2P_LOW_WATER = 512 * 1024; /* 512 KB backpressure resume */
+  var P2P_ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
   var NAME_STORAGE_KEY = 'soc.drop.name';
   var SOUND_STORAGE_KEY = 'soc.drop.sound';
 
@@ -410,7 +417,38 @@
     var downloadedLocal = {}; // pathname -> downloadUrl (same-origin link for manual retry too)
     var confirmFinishPath = null;
     var messages = []; // ephemeral quick notes via broadcast
+    var p2pSupported = typeof RTCPeerConnection === 'function';
+    var localP2pFiles = {}; // offerId -> { id, file, name, size, mime, createdAt }
+    var remoteP2pOffers = {}; // ownerId -> [{ id, name, size, mime, createdAt, ownerId, ownerName, ownerIcon }]
+    var p2pTransfers = {}; // transferId -> active RTCPeerConnection state
+    var knownPeerIds = {};
     var onState = typeof opts.onState === 'function' ? opts.onState : function () {};
+
+    function allP2pOffers() {
+      var list = [];
+      Object.keys(localP2pFiles).forEach(function (id) {
+        var f = localP2pFiles[id];
+        list.push({
+          id: f.id,
+          name: f.name,
+          size: f.size,
+          mime: f.mime,
+          createdAt: f.createdAt,
+          ownerId: selfId,
+          ownerName: displayName,
+          ownerIcon: device.icon,
+          isLocal: true
+        });
+      });
+      Object.keys(remoteP2pOffers).forEach(function (ownerId) {
+        var arr = remoteP2pOffers[ownerId] || [];
+        arr.forEach(function (o) {
+          list.push(Object.assign({}, o, { isLocal: false }));
+        });
+      });
+      list.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      return list;
+    }
 
     function emit() {
       if (destroyed) return;
@@ -433,7 +471,9 @@
         busyPaths: Object.assign({}, busyPaths),
         downloadedLocal: Object.assign({}, downloadedLocal),
         confirmFinishPath: confirmFinishPath,
-        messages: messages.slice()
+        messages: messages.slice(),
+        p2pSupported: p2pSupported,
+        p2pOffers: allP2pOffers()
       });
     }
 
@@ -500,6 +540,453 @@
       }
     }
 
+    function broadcastP2pOfferList() {
+      var list = Object.keys(localP2pFiles).map(function (id) {
+        var f = localP2pFiles[id];
+        return { id: f.id, name: f.name, size: f.size, mime: f.mime, createdAt: f.createdAt };
+      });
+      broadcastRoom({ type: 'p2p-offer-list', offers: list });
+    }
+
+    function cleanupP2pTransfer(transferId) {
+      var tr = p2pTransfers[transferId];
+      if (!tr) return;
+      delete p2pTransfers[transferId];
+      if (tr.dc) {
+        try { tr.dc.onopen = tr.dc.onmessage = tr.dc.onerror = tr.dc.onclose = null; tr.dc.close(); } catch (e) {}
+      }
+      if (tr.pc) {
+        try { tr.pc.onicecandidate = tr.pc.ondatachannel = tr.pc.onconnectionstatechange = null; tr.pc.close(); } catch (e) {}
+      }
+    }
+
+    function abortP2pTransfer(transferId, notifyPeer, reason) {
+      var tr = p2pTransfers[transferId];
+      if (!tr || tr.finished) return;
+      tr.aborted = true;
+      tr.finished = true;
+      if (notifyPeer && tr.peerId) {
+        broadcastRoom({ type: 'p2p-cancel', to: tr.peerId, transferId: transferId, reason: reason || '' });
+      }
+      if (tr.writer && typeof tr.writer.abort === 'function') {
+        try { tr.writer.abort().catch(function () {}); } catch (e) {}
+      }
+      if (tr.up) {
+        tr.up.state = 'cancelled';
+        tr.up.note = reason || 'ยกเลิกการโอน P2P แล้ว';
+        tr.up.etaText = '';
+      }
+      cleanupP2pTransfer(transferId);
+      emit();
+    }
+
+    function flushPendingIce(tr) {
+      if (!tr || !tr.pc || !tr.pc.remoteDescription || !tr.pendingIce.length) return;
+      var q = tr.pendingIce.slice();
+      tr.pendingIce = [];
+      q.forEach(function (cand) {
+        tr.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(function () {});
+      });
+    }
+
+    function shareP2pFiles(fileList) {
+      var list = Array.prototype.slice.call(fileList || []).filter(Boolean);
+      if (!list.length) return { error: 'ไม่ได้เลือกไฟล์' };
+      if (!channelTopic(room, allowTeam)) {
+        return { error: 'กรุณาเข้าห้องด้วยโค้ดเลข 6 หลักก่อนส่งไฟล์' };
+      }
+      if (!p2pSupported) {
+        return { error: 'เบราว์เซอร์นี้ไม่รองรับการส่งตรง P2P (WebRTC)' };
+      }
+      var added = 0;
+      var errors = [];
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i];
+        if (!f || f.size <= 0) { errors.push((f ? f.name : 'ไฟล์') + ': ไฟล์ว่าง (0 B)'); continue; }
+        var id = randomId('p2p');
+        localP2pFiles[id] = {
+          id: id,
+          file: f,
+          name: f.name || 'file',
+          size: f.size,
+          mime: f.type || 'application/octet-stream',
+          createdAt: Date.now()
+        };
+        added++;
+      }
+      if (added > 0) {
+        broadcastP2pOfferList();
+        emit();
+      }
+      if (errors.length) return { error: errors.join(' · ') };
+      return { ok: true, p2p: true, count: added };
+    }
+
+    function removeP2pOffer(offerId) {
+      if (!localP2pFiles[offerId]) return;
+      delete localP2pFiles[offerId];
+      Object.keys(p2pTransfers).forEach(function (tid) {
+        if (p2pTransfers[tid] && p2pTransfers[tid].offerId === offerId && p2pTransfers[tid].role === 'send') {
+          abortP2pTransfer(tid, true, 'ผู้ส่งยกเลิกการแชร์ไฟล์แล้ว');
+        }
+      });
+      broadcastP2pOfferList();
+      emit();
+    }
+
+    async function waitDataChannelDrain(dc, tr) {
+      if (!dc || tr.aborted || destroyed) return;
+      if (dc.bufferedAmount <= P2P_HIGH_WATER) return;
+      await new Promise(function (resolve) {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          clearInterval(poll);
+          try { dc.removeEventListener('bufferedamountlow', onLow); } catch (e) {}
+          resolve();
+        }
+        function onLow() {
+          if (dc.bufferedAmount <= P2P_LOW_WATER) finish();
+        }
+        try { dc.addEventListener('bufferedamountlow', onLow); } catch (e) {}
+        var poll = setInterval(function () {
+          if (tr.aborted || destroyed || dc.readyState !== 'open' || dc.bufferedAmount <= P2P_LOW_WATER) finish();
+        }, 20);
+      });
+    }
+
+    async function handleP2pRequest(p) {
+      var offer = localP2pFiles[p.offerId];
+      if (!offer || !offer.file) {
+        broadcastRoom({ type: 'p2p-cancel', to: p.from, transferId: p.transferId, reason: 'ไฟล์ถูกยกเลิกหรือปิดหน้าไปแล้ว' });
+        return;
+      }
+      if (!p2pSupported) {
+        broadcastRoom({ type: 'p2p-cancel', to: p.from, transferId: p.transferId, reason: 'เครื่องผู้ส่งไม่รองรับ WebRTC' });
+        return;
+      }
+
+      var tid = p.transferId;
+      var pc = new RTCPeerConnection({ iceServers: P2P_ICE_SERVERS });
+      var dc = pc.createDataChannel('soc-p2p', { ordered: true });
+      dc.binaryType = 'arraybuffer';
+      try { dc.bufferedAmountLowThreshold = P2P_LOW_WATER; } catch (e) {}
+
+      var up = {
+        id: tid,
+        name: offer.name,
+        size: offer.size,
+        loaded: 0,
+        percent: 0,
+        speedBps: 0,
+        etaText: '',
+        startedAt: Date.now(),
+        state: 'uploading',
+        direction: 'up',
+        isP2p: true,
+        note: '⚡ กำลังเชื่อมต่อตรงกับ ' + (p.fromName || 'เครื่องปลายทาง') + '…',
+        abortRef: { aborted: false, xhrs: [], onCancel: function () { abortP2pTransfer(tid, true, 'ผู้ส่งยกเลิกการส่ง'); } }
+      };
+      uploads.unshift(up);
+
+      var tr = {
+        id: tid,
+        role: 'send',
+        peerId: p.from,
+        offerId: offer.id,
+        pc: pc,
+        dc: dc,
+        up: up,
+        aborted: false,
+        finished: false,
+        pendingIce: []
+      };
+      p2pTransfers[tid] = tr;
+      emit();
+
+      pc.onicecandidate = function (ev) {
+        if (ev.candidate && !tr.aborted) {
+          broadcastRoom({ type: 'p2p-ice', to: p.from, transferId: tid, candidate: ev.candidate });
+        }
+      };
+      pc.onconnectionstatechange = function () {
+        if (tr.finished || tr.aborted) return;
+        if (pc.connectionState === 'failed') {
+          tr.finished = true;
+          up.state = 'error';
+          up.note = 'เชื่อมต่อตรงไม่สำเร็จ (อาจติด Firewall/คนละเครือข่าย)';
+          up.etaText = '';
+          cleanupP2pTransfer(tid);
+          emit();
+        }
+      };
+
+      dc.onmessage = function (ev) {
+        if (typeof ev.data !== 'string') return;
+        try {
+          var msg = JSON.parse(ev.data);
+          if (msg && msg.type === 'ack' && !tr.finished) {
+            tr.finished = true;
+            up.loaded = offer.size;
+            up.percent = 100;
+            up.etaText = '';
+            up.state = 'done';
+            up.note = '✓ ส่งตรง P2P สำเร็จ (' + (p.fromName || 'ปลายทาง') + ' รับครบแล้ว)';
+            emit();
+            setTimeout(function () { cleanupP2pTransfer(tid); }, 300);
+            setTimeout(function () {
+              uploads = uploads.filter(function (u) { return u.id !== up.id; });
+              emit();
+            }, 4000);
+          }
+        } catch (e) {}
+      };
+
+      dc.onopen = async function () {
+        if (tr.aborted || destroyed) return;
+        up.startedAt = Date.now();
+        up.note = '⚡ กำลังส่งตรง P2P ไปยัง ' + (p.fromName || 'เครื่องปลายทาง') + '…';
+        emit();
+        try {
+          dc.send(JSON.stringify({ type: 'meta', name: offer.name, size: offer.size, mime: offer.mime }));
+          var offset = 0;
+          var lastUi = 0;
+          while (offset < offer.size && !tr.aborted && !destroyed) {
+            if (dc.readyState !== 'open') throw new Error('การเชื่อมต่อ P2P ขาดหายระหว่างส่ง');
+            await waitDataChannelDrain(dc, tr);
+            if (tr.aborted || destroyed || dc.readyState !== 'open') break;
+            var end = Math.min(offset + P2P_CHUNK_SIZE, offer.size);
+            var buf = await offer.file.slice(offset, end).arrayBuffer();
+            if (tr.aborted || destroyed || dc.readyState !== 'open') break;
+            dc.send(buf);
+            offset = end;
+            var now = Date.now();
+            if (now - lastUi >= 120 || offset >= offer.size) {
+              lastUi = now;
+              var elapsed = Math.max(0.1, (now - up.startedAt) / 1000);
+              var speed = offset / elapsed;
+              up.loaded = offset;
+              up.percent = offer.size > 0 ? Math.min(99, Math.round((offset / offer.size) * 100)) : 99;
+              up.speedBps = speed;
+              up.etaText = formatEta(offer.size - offset, speed);
+              emit();
+            }
+          }
+          if (!tr.aborted && !destroyed && dc.readyState === 'open') {
+            dc.send(JSON.stringify({ type: 'eof', totalBytes: offer.size }));
+            up.note = '⚡ ส่งครบแล้ว · รอเครื่องปลายทางบันทึกลงดิสก์…';
+            emit();
+          }
+        } catch (err) {
+          if (!tr.aborted && !tr.finished) {
+            tr.finished = true;
+            up.state = 'error';
+            up.note = (err && err.message) ? err.message : 'ส่งไฟล์ P2P ไม่สำเร็จ';
+            up.etaText = '';
+            cleanupP2pTransfer(tid);
+            emit();
+          }
+        }
+      };
+
+      try {
+        var rtcOffer = await pc.createOffer();
+        await pc.setLocalDescription(rtcOffer);
+        broadcastRoom({ type: 'p2p-rtc-offer', to: p.from, transferId: tid, offerId: offer.id, sdp: pc.localDescription });
+      } catch (err) {
+        tr.finished = true;
+        up.state = 'error';
+        up.note = 'สร้างการเชื่อมต่อ P2P ไม่สำเร็จ';
+        cleanupP2pTransfer(tid);
+        emit();
+      }
+    }
+
+    async function requestP2pDownload(offer, writableStream) {
+      if (!offer || !offer.id || !offer.ownerId) return { error: 'ไม่พบข้อมูลไฟล์ P2P' };
+      if (!p2pSupported) return { error: 'เบราว์เซอร์นี้ไม่รองรับการรับไฟล์ตรง P2P (WebRTC)' };
+      if (rtStatus !== 'online') return { error: 'กำลังเชื่อมต่อห้อง Realtime กรุณารอสักครู่' };
+
+      var tid = randomId('tr');
+      var up = {
+        id: tid,
+        name: offer.name,
+        size: offer.size || 0,
+        loaded: 0,
+        percent: 0,
+        speedBps: 0,
+        etaText: '',
+        startedAt: Date.now(),
+        state: 'uploading',
+        direction: 'down',
+        isP2p: true,
+        note: '⚡ กำลังเชื่อมต่อตรงกับ ' + (offer.ownerName || 'เครื่องผู้ส่ง') + '…',
+        abortRef: { aborted: false, xhrs: [], onCancel: function () { abortP2pTransfer(tid, true, 'ผู้รับยกเลิกการรับไฟล์'); } }
+      };
+      uploads.unshift(up);
+
+      var tr = {
+        id: tid,
+        role: 'recv',
+        peerId: offer.ownerId,
+        offerId: offer.id,
+        pc: null,
+        dc: null,
+        writer: writableStream || null,
+        writeChain: Promise.resolve(),
+        chunks: writableStream ? null : [],
+        received: 0,
+        total: offer.size || 0,
+        name: offer.name,
+        mime: offer.mime || 'application/octet-stream',
+        up: up,
+        aborted: false,
+        finished: false,
+        pendingIce: []
+      };
+      p2pTransfers[tid] = tr;
+      emit();
+
+      broadcastRoom({ type: 'p2p-request', to: offer.ownerId, transferId: tid, offerId: offer.id });
+      return { ok: true, transferId: tid };
+    }
+
+    async function handleP2pRtcOffer(p) {
+      var tr = p2pTransfers[p.transferId];
+      if (!tr || tr.role !== 'recv' || tr.aborted) return;
+
+      var pc = new RTCPeerConnection({ iceServers: P2P_ICE_SERVERS });
+      tr.pc = pc;
+      pc.onicecandidate = function (ev) {
+        if (ev.candidate && !tr.aborted) {
+          broadcastRoom({ type: 'p2p-ice', to: p.from, transferId: tr.id, candidate: ev.candidate });
+        }
+      };
+      pc.onconnectionstatechange = function () {
+        if (tr.finished || tr.aborted) return;
+        if (pc.connectionState === 'failed') {
+          tr.finished = true;
+          if (tr.writer && typeof tr.writer.abort === 'function') {
+            try { tr.writer.abort().catch(function () {}); } catch (e) {}
+          }
+          tr.up.state = 'error';
+          tr.up.note = 'เชื่อมต่อตรงไม่สำเร็จ (อาจติด Firewall/คนละเครือข่าย — ลองใช้ LAN/Wi-Fi วงเดียวกัน)';
+          tr.up.etaText = '';
+          cleanupP2pTransfer(tr.id);
+          emit();
+        }
+      };
+
+      pc.ondatachannel = function (ev) {
+        var dc = ev.channel;
+        tr.dc = dc;
+        dc.binaryType = 'arraybuffer';
+        var lastUi = 0;
+
+        dc.onopen = function () {
+          tr.up.startedAt = Date.now();
+          tr.up.note = tr.writer ? '⚡ กำลังรับตรง P2P และเขียนลงดิสก์…' : '⚡ กำลังรับไฟล์ตรง P2P…';
+          emit();
+        };
+
+        dc.onmessage = function (msgEv) {
+          if (tr.aborted || tr.finished) return;
+          if (typeof msgEv.data === 'string') {
+            var ctrl = null;
+            try { ctrl = JSON.parse(msgEv.data); } catch (e) {}
+            if (!ctrl) return;
+            if (ctrl.type === 'meta') {
+              if (ctrl.size > 0) tr.total = ctrl.size;
+              if (ctrl.name) tr.name = ctrl.name;
+              if (ctrl.mime) tr.mime = ctrl.mime;
+            } else if (ctrl.type === 'eof') {
+              tr.writeChain = tr.writeChain.then(async function () {
+                if (tr.aborted || tr.finished) return;
+                if (tr.writer) {
+                  await tr.writer.close();
+                  tr.writer = null;
+                } else {
+                  var blob = new Blob(tr.chunks || [], { type: tr.mime || 'application/octet-stream' });
+                  tr.chunks = null;
+                  var url = URL.createObjectURL(blob);
+                  var a = document.createElement('a');
+                  a.href = url;
+                  a.download = tr.name || 'file';
+                  a.style.display = 'none';
+                  document.body.appendChild(a);
+                  a.click();
+                  setTimeout(function () {
+                    try { a.remove(); } catch (e) {}
+                    try { URL.revokeObjectURL(url); } catch (e) {}
+                  }, 15000);
+                }
+                tr.finished = true;
+                try { if (dc.readyState === 'open') dc.send(JSON.stringify({ type: 'ack' })); } catch (e) {}
+                tr.up.loaded = tr.total || tr.received;
+                tr.up.percent = 100;
+                tr.up.etaText = '';
+                tr.up.state = 'done';
+                tr.up.note = '✓ รับไฟล์ P2P เสร็จสมบูรณ์';
+                emit();
+                setTimeout(function () { cleanupP2pTransfer(tr.id); }, 300);
+                setTimeout(function () {
+                  uploads = uploads.filter(function (u) { return u.id !== tr.up.id; });
+                  emit();
+                }, 4000);
+              }).catch(function (err) {
+                if (tr.finished) return;
+                tr.finished = true;
+                tr.up.state = 'error';
+                tr.up.note = (err && err.message) ? err.message : 'บันทึกไฟล์ไม่สำเร็จ';
+                tr.up.etaText = '';
+                cleanupP2pTransfer(tr.id);
+                emit();
+              });
+            }
+            return;
+          }
+
+          var raw = msgEv.data;
+          var byteLen = raw && typeof raw.byteLength === 'number' ? raw.byteLength : (raw && raw.size ? raw.size : 0);
+          if (tr.writer) {
+            tr.writeChain = tr.writeChain.then(function () {
+              if (tr.aborted || !tr.writer) return;
+              return tr.writer.write(raw);
+            });
+          } else if (tr.chunks) {
+            tr.chunks.push(raw);
+          }
+          tr.received += byteLen;
+          var now = Date.now();
+          if (now - lastUi >= 120 || (tr.total > 0 && tr.received >= tr.total)) {
+            lastUi = now;
+            var elapsed = Math.max(0.1, (now - tr.up.startedAt) / 1000);
+            var speed = tr.received / elapsed;
+            tr.up.loaded = tr.received;
+            tr.up.percent = tr.total > 0 ? Math.min(99, Math.round((tr.received / tr.total) * 100)) : 50;
+            tr.up.speedBps = speed;
+            tr.up.etaText = tr.total > 0 ? formatEta(tr.total - tr.received, speed) : '';
+            emit();
+          }
+        };
+      };
+
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(p.sdp));
+        flushPendingIce(tr);
+        var ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        broadcastRoom({ type: 'p2p-rtc-answer', to: p.from, transferId: tr.id, sdp: pc.localDescription });
+      } catch (err) {
+        tr.finished = true;
+        tr.up.state = 'error';
+        tr.up.note = 'ตอบรับการเชื่อมต่อ P2P ไม่สำเร็จ';
+        cleanupP2pTransfer(tr.id);
+        emit();
+      }
+    }
+
     async function uploadFiles(fileList, noteText, groupText) {
       var list = Array.prototype.slice.call(fileList || []).filter(Boolean);
       if (!list.length) return;
@@ -508,15 +995,24 @@
       }
 
       var errors = [];
+      var p2pList = [];
       var activeMax = maxFileBytes || MAX_FILE_BYTES;
       for (var i = 0; i < list.length; i++) {
         var f = list[i];
         if (f.size <= 0) { errors.push(f.name + ': ไฟล์ว่าง (0 B)'); continue; }
-        if (f.size > activeMax) { errors.push(f.name + ': ขนาดเกิน ' + formatBytes(activeMax)); continue; }
+        if (f.size > activeMax) {
+          if (p2pSupported) { p2pList.push(f); continue; }
+          errors.push(f.name + ': ขนาดเกิน ' + formatBytes(activeMax));
+          continue;
+        }
         startSingleUpload(f, noteText, groupText);
       }
+      if (p2pList.length) {
+        var p2pRes = shareP2pFiles(p2pList);
+        if (p2pRes && p2pRes.error) errors.push(p2pRes.error);
+      }
       if (errors.length) return { error: errors.join(' · ') };
-      return { ok: true };
+      return p2pList.length ? { ok: true, p2p: true, count: p2pList.length } : { ok: true };
     }
 
     function startSingleUpload(file, noteText, groupText) {
@@ -625,6 +1121,10 @@
       if (!up) return;
       if (up.state === 'uploading' && up.abortRef) {
         up.abortRef.aborted = true;
+        if (typeof up.abortRef.onCancel === 'function') {
+          up.abortRef.onCancel();
+          return;
+        }
         up.abortRef.xhrs.forEach(function (x) { try { x.abort(); } catch (e) {} });
         up.state = 'cancelled';
         up.note = 'ยกเลิกการอัปโหลดแล้ว';
@@ -774,6 +1274,9 @@
 
     function disconnectRealtime() {
       peers = [];
+      knownPeerIds = {};
+      remoteP2pOffers = {};
+      Object.keys(p2pTransfers).forEach(function (tid) { cleanupP2pTransfer(tid); });
       if (channel && sb) {
         var ch = channel;
         channel = null;
@@ -787,6 +1290,7 @@
       if (destroyed) return;
       if (typeof nextRoom === 'string') room = sanitizeRoom(nextRoom);
       disconnectRealtime();
+      localP2pFiles = {};
       confirmFinishPath = null;
       messages = [];
       files = [];
@@ -812,6 +1316,19 @@
         ch.on('presence', { event: 'sync' }, function () {
           if (channel !== ch || destroyed) return;
           peers = normalizePeers(ch.presenceState(), selfId);
+          var alive = {};
+          var hasNewPeer = false;
+          peers.forEach(function (pr) {
+            alive[pr.peerId] = true;
+            if (!knownPeerIds[pr.peerId]) hasNewPeer = true;
+          });
+          knownPeerIds = alive;
+          Object.keys(remoteP2pOffers).forEach(function (ownerId) {
+            if (!alive[ownerId]) delete remoteP2pOffers[ownerId];
+          });
+          if (hasNewPeer && Object.keys(localP2pFiles).length > 0) {
+            broadcastP2pOfferList();
+          }
           emit();
         });
 
@@ -848,6 +1365,51 @@
             messages.unshift({ id: randomId('msg'), text: String(p.text).slice(0, 2000), fromName: p.fromName || 'อุปกรณ์อื่น', fromIcon: p.fromIcon || '💻', at: Date.now() });
             if (messages.length > 10) messages.pop();
             emit();
+          } else if (p.type === 'p2p-offer-list' && p.from) {
+            var prevIds = {};
+            (remoteP2pOffers[p.from] || []).forEach(function (x) { prevIds[x.id] = true; });
+            var incoming = Array.isArray(p.offers) ? p.offers : [];
+            var mapped = incoming.map(function (o) {
+              return {
+                id: String(o.id || ''),
+                name: String(o.name || 'file'),
+                size: Number(o.size) || 0,
+                mime: String(o.mime || 'application/octet-stream'),
+                createdAt: Number(o.createdAt) || Date.now(),
+                ownerId: p.from,
+                ownerName: p.fromName || 'อุปกรณ์อื่น',
+                ownerIcon: p.fromIcon || '💻'
+              };
+            }).filter(function (o) { return !!o.id; });
+            if (mapped.length) remoteP2pOffers[p.from] = mapped;
+            else delete remoteP2pOffers[p.from];
+            var newlyAdded = mapped.filter(function (o) { return !prevIds[o.id]; });
+            if (newlyAdded.length && typeof opts.onRemoteEvent === 'function') {
+              opts.onRemoteEvent({ kind: 'uploaded', fileName: '⚡ P2P: ' + newlyAdded[0].name });
+            }
+            emit();
+          } else if (p.type === 'p2p-request' && p.to === selfId) {
+            handleP2pRequest(p);
+          } else if (p.type === 'p2p-rtc-offer' && p.to === selfId) {
+            handleP2pRtcOffer(p);
+          } else if (p.type === 'p2p-rtc-answer' && p.to === selfId) {
+            var trAns = p2pTransfers[p.transferId];
+            if (trAns && trAns.pc && !trAns.aborted) {
+              trAns.pc.setRemoteDescription(new RTCSessionDescription(p.sdp)).then(function () {
+                flushPendingIce(trAns);
+              }).catch(function () {});
+            }
+          } else if (p.type === 'p2p-ice' && p.to === selfId && p.candidate) {
+            var trIce = p2pTransfers[p.transferId];
+            if (trIce && !trIce.aborted) {
+              if (trIce.pc && trIce.pc.remoteDescription) {
+                trIce.pc.addIceCandidate(new RTCIceCandidate(p.candidate)).catch(function () {});
+              } else {
+                trIce.pendingIce.push(p.candidate);
+              }
+            }
+          } else if (p.type === 'p2p-cancel' && p.to === selfId) {
+            abortP2pTransfer(p.transferId, false, p.reason || 'อีกเครื่องยกเลิกการโอน P2P');
           }
         });
 
@@ -856,6 +1418,7 @@
           if (st === 'SUBSCRIBED') {
             rtStatus = 'online';
             ch.track({ peerId: selfId, name: displayName, icon: device.icon, deviceLabel: device.label }).catch(function () {});
+            if (Object.keys(localP2pFiles).length > 0) broadcastP2pOfferList();
             emit();
           }
         });
@@ -914,6 +1477,9 @@
       joinRoom: joinRoom,
       refreshList: refreshList,
       uploadFiles: uploadFiles,
+      shareP2pFiles: shareP2pFiles,
+      removeP2pOffer: removeP2pOffer,
+      requestP2pDownload: requestP2pDownload,
       cancelUpload: cancelUpload,
       downloadFile: downloadFile,
       finishFile: finishFile,
@@ -1051,6 +1617,10 @@
     hiddenFileInput.type = 'file';
     hiddenFileInput.multiple = true;
     hiddenFileInput.style.display = 'none';
+    var hiddenP2pInput = document.createElement('input');
+    hiddenP2pInput.type = 'file';
+    hiddenP2pInput.multiple = true;
+    hiddenP2pInput.style.display = 'none';
 
     function flash(msg) {
       noticeText = msg;
@@ -1125,9 +1695,19 @@
       if (hiddenFileInput.files && hiddenFileInput.files.length) {
         session.uploadFiles(hiddenFileInput.files, '', '').then(function (res) {
           if (res && res.error) flash(res.error);
+          else if (res && res.p2p) flash('⚡ เปิดแชร์ไฟล์ใหญ่แบบส่งตรง P2P แล้ว — ให้อีกเครื่องกดรับได้เลย (เปิดหน้านี้ค้างไว้)');
         });
       }
       hiddenFileInput.value = '';
+    });
+
+    hiddenP2pInput.addEventListener('change', function () {
+      if (hiddenP2pInput.files && hiddenP2pInput.files.length) {
+        var res = session.shareP2pFiles(hiddenP2pInput.files);
+        if (res && res.error) flash(res.error);
+        else flash('⚡ เปิดแชร์ไฟล์แบบส่งตรง P2P แล้ว — ให้อีกเครื่องกดรับได้เลย (เปิดหน้านี้ค้างไว้)');
+      }
+      hiddenP2pInput.value = '';
     });
 
     function copyToClipboard(text, okMsg) {
@@ -1261,15 +1841,18 @@
 
       /* 5. Hero Upload Dropzone */
       if (hasValidRoom) {
-        var capLabel = st.provider === 'cf-kv' ? 'สูงสุด 24 MB · Cloudflare สำรอง' : 'สูงสุด 1 GB · Private Blob';
+        var capLabel = st.provider === 'cf-kv' ? 'ฝากคลาวด์ ≤ 24 MB (Cloudflare สำรอง)' : 'ฝากคลาวด์ ≤ 1 GB (Private Blob)';
         html += '<div class="sd-dropzone" data-sd="dropzone" role="button" tabindex="0">'
           + '<div class="sd-dz-icon">☁️</div>'
           + '<div style="font-size:15px;font-weight:700;color:var(--text);">ลากไฟล์มาวาง · คลิกเลือกไฟล์ · หรือกด <span class="sd-mono" style="padding:1px 6px;border-radius:6px;background:var(--panel);border:1px solid var(--line-2);font-size:12.5px;">Ctrl+V</span> วางรูป/ไฟล์ได้ทันที</div>'
           + '<div style="font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;">'
           + '<span class="sd-size-tag">' + escapeHtml(capLabel) + '</span>'
-          + '<span>ฝากชั่วคราว 24 ชม. · กดจบงานลบออกทันที</span>'
+          + (st.p2pSupported ? '<span class="sd-size-tag" style="background:rgba(16,185,129,0.12);color:var(--ok);border-color:rgba(16,185,129,0.35);">⚡ ไฟล์ใหญ่ (1 GB+) ส่งตรง P2P อัตโนมัติ ไม่จำกัดขนาด</span>' : '')
           + '</div>'
-          + '<button type="button" class="sd-btn primary" data-sd="pick-files" style="margin-top:4px;min-height:38px;padding:0 18px;">📎 เลือกไฟล์จากเครื่อง</button>'
+          + '<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px;">'
+          + '<button type="button" class="sd-btn primary" data-sd="pick-files" style="min-height:38px;padding:0 18px;">📎 เลือกไฟล์จากเครื่อง</button>'
+          + (st.p2pSupported ? '<button type="button" class="sd-btn ok" data-sd="pick-p2p" style="min-height:38px;padding:0 16px;">⚡ ส่งตรง P2P (ไม่จำกัดขนาด)</button>' : '')
+          + '</div>'
           + '</div>';
       } else {
         html += '<div class="sd-empty" style="padding:28px 16px;">'
@@ -1287,16 +1870,47 @@
           var speedPart = u.state === 'uploading' && u.speedBps > 0
             ? (' · ' + formatBytes(u.speedBps) + '/s' + (u.etaText ? ' · ' + u.etaText : ''))
             : '';
+          var dirIcon = u.direction === 'down' ? '⬇️ ' : (u.isP2p ? '⚡ ' : '⬆️ ');
           html += '<div class="sd-card" data-sd-upload="' + escapeHtml(u.id) + '" data-sd-state="' + escapeHtml(u.state) + '">'
             + '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">'
             + '<div style="min-width:0;flex:1;">'
-            + '<div style="font-weight:600;overflow-wrap:anywhere;">⬆️ ' + escapeHtml(u.name) + '</div>'
+            + '<div style="font-weight:600;overflow-wrap:anywhere;">' + dirIcon + escapeHtml(u.name) + '</div>'
             + '<div style="font-size:11.5px;color:var(--muted);margin-top:2px;">' + escapeHtml(u.note) + ' (' + escapeHtml(formatBytes(u.loaded)) + ' / ' + escapeHtml(formatBytes(u.size)) + speedPart + ')</div>'
             + '</div>'
             + '<button type="button" class="sd-btn ' + (u.state === 'uploading' ? 'danger' : '') + '" data-sd="cancel-up" data-id="' + escapeHtml(u.id) + '" style="min-height:30px;padding:0 10px;font-size:11.5px;">' + (u.state === 'uploading' ? 'ยกเลิก' : 'ปิด') + '</button>'
             + '</div>'
             + '<div class="sd-prog-track"><div class="sd-prog-fill" style="width:' + u.percent + '%;background:' + fillColor + ';"></div></div>'
             + '</div>';
+        });
+        html += '</div>';
+      }
+
+      /* 6b. P2P Direct Offers Queue (machine-to-machine, unlimited size) */
+      if (hasValidRoom && st.p2pOffers && st.p2pOffers.length) {
+        html += '<div class="sd-status-strip" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.06);">'
+          + '<div class="sd-status-row">'
+          + '<span style="font-weight:700;font-size:13.5px;color:var(--ok);">⚡ ส่งตรงเครื่องต่อเครื่อง (P2P · ไม่จำกัดขนาด)</span>'
+          + '<span style="font-size:11.5px;color:var(--muted);">' + st.p2pOffers.length + ' ไฟล์ · วิ่งตรงไม่ผ่านเซิร์ฟเวอร์ (เปิดหน้านี้ค้างไว้ระหว่างโอน)</span>'
+          + '</div></div>'
+          + '<div class="sd-list">';
+        st.p2pOffers.forEach(function (o) {
+          var ft = fileIconFor(o.name);
+          html += '<div class="sd-file-card" data-sd-p2p="' + escapeHtml(o.id) + '" style="border-color:rgba(16,185,129,0.38);">'
+            + '<div class="sd-file-top">'
+            + '<div class="sd-ftype"><span class="sd-ftype-ico">' + ft.icon + '</span><span class="sd-ftype-tag">P2P</span></div>'
+            + '<div class="sd-file-meta">'
+            + '<div class="sd-file-name">' + escapeHtml(o.name) + '<span class="sd-new-badge" style="background:rgba(16,185,129,0.16);color:var(--ok);">P2P</span></div>'
+            + '<div class="sd-file-sub">'
+            + '<span class="sd-size-tag">' + escapeHtml(formatBytes(o.size)) + '</span>'
+            + (o.isLocal
+              ? '<span>รออีกเครื่องในห้องนี้กดรับ · เปิดหน้านี้ค้างไว้</span>'
+              : ('<span>จาก ' + escapeHtml((o.ownerIcon || '💻') + ' ' + (o.ownerName || 'อุปกรณ์อื่น')) + ' · ส่งตรง</span>'))
+            + '</div></div></div>'
+            + '<div class="sd-file-actions">'
+            + (o.isLocal
+              ? '<button type="button" class="sd-btn danger" data-sd="p2p-remove" data-p2p-id="' + escapeHtml(o.id) + '">✕ ยกเลิกแชร์</button>'
+              : '<button type="button" class="sd-btn ok" data-sd="p2p-recv" data-p2p-id="' + escapeHtml(o.id) + '">⚡ รับไฟล์ตรง (P2P)</button>')
+            + '</div></div>';
         });
         html += '</div>';
       }
@@ -1413,6 +2027,7 @@
       container.innerHTML = html;
       container.style.minHeight = '';
       container.appendChild(hiddenFileInput);
+      container.appendChild(hiddenP2pInput);
 
       var qrEl = container.querySelector('[data-sd="qr-box"]');
       if (qrEl && dropUrl) renderQrInto(qrEl, dropUrl);
@@ -1509,13 +2124,52 @@
           e.preventDefault();
           dz.classList.remove('is-drag');
           if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-            session.uploadFiles(e.dataTransfer.files, '', '').then(function (res) { if (res && res.error) flash(res.error); });
+            session.uploadFiles(e.dataTransfer.files, '', '').then(function (res) {
+              if (res && res.error) flash(res.error);
+              else if (res && res.p2p) flash('⚡ เปิดแชร์ไฟล์ใหญ่แบบส่งตรง P2P แล้ว — ให้อีกเครื่องกดรับได้เลย');
+            });
           }
         });
       }
 
       var pickBtn = container.querySelector('[data-sd="pick-files"]');
       if (pickBtn) pickBtn.addEventListener('click', function (e) { e.stopPropagation(); hiddenFileInput.value = ''; hiddenFileInput.click(); });
+
+      var pickP2pBtn = container.querySelector('[data-sd="pick-p2p"]');
+      if (pickP2pBtn) pickP2pBtn.addEventListener('click', function (e) { e.stopPropagation(); hiddenP2pInput.value = ''; hiddenP2pInput.click(); });
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="p2p-remove"]'), function (b) {
+        b.addEventListener('click', function () {
+          session.removeP2pOffer(b.getAttribute('data-p2p-id'));
+          flash('ยกเลิกการแชร์ไฟล์ P2P แล้ว');
+        });
+      });
+
+      Array.prototype.forEach.call(container.querySelectorAll('[data-sd="p2p-recv"]'), function (b) {
+        b.addEventListener('click', async function () {
+          var oid = b.getAttribute('data-p2p-id');
+          var offer = (st.p2pOffers || []).filter(function (x) { return x.id === oid && !x.isLocal; })[0];
+          if (!offer) return;
+          var writable = null;
+          /* Stream straight to disk on Chromium/Edge when available so 1 GB+ files use near-zero RAM */
+          if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+            try {
+              var handle = await window.showSaveFilePicker({ suggestedName: offer.name || 'file' });
+              writable = await handle.createWritable();
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
+              writable = null;
+            }
+          }
+          var res = await session.requestP2pDownload(offer, writable);
+          if (res && res.error) {
+            if (writable && typeof writable.abort === 'function') { try { writable.abort().catch(function () {}); } catch (e) {} }
+            flash(res.error);
+          } else {
+            flash('⚡ กำลังเชื่อมต่อตรงเพื่อรับ ' + offer.name + '…');
+          }
+        });
+      });
 
       Array.prototype.forEach.call(container.querySelectorAll('[data-sd="cancel-up"]'), function (b) {
         b.addEventListener('click', function () { session.cancelUpload(b.getAttribute('data-id')); });
