@@ -261,6 +261,31 @@ test('SOC Drop: upload -> live realtime sync -> download -> finish deletes file 
     await pageB.waitForFunction(() => !document.querySelector('[data-sd-file]'), null, { timeout: 15000 });
     await pageA.waitForFunction(() => !document.querySelector('[data-sd-file]'), null, { timeout: 15000 });
     assert.strictEqual(memBlobs.size, 0, 'file must be permanently deleted after finishing job');
+
+    /* WebRTC P2P direct transfer: Page A shares a 256 KB binary file via P2P -> Page B receives byte-for-byte */
+    const p2pPayload = Buffer.alloc(256 * 1024);
+    for (let i = 0; i < p2pPayload.length; i++) p2pPayload[i] = (i * 31 + 7) & 0xff;
+    await pageB.evaluate(() => { try { delete window.showSaveFilePicker; } catch (_) {} });
+    const p2pChooserP = pageA.waitForEvent('filechooser');
+    await pageA.click('[data-sd="pick-p2p"]');
+    const p2pChooser = await p2pChooserP;
+    await p2pChooser.setFiles({
+      name: 'large-cctv-clip.bin',
+      mimeType: 'application/octet-stream',
+      buffer: p2pPayload
+    });
+    await pageB.waitForSelector('[data-sd-p2p]', { timeout: 15000 });
+    assert.match(await pageB.textContent('[data-sd-p2p]'), /large-cctv-clip\.bin/);
+    const p2pDlP = pageB.waitForEvent('download', { timeout: 25000 });
+    await pageB.click('[data-sd="p2p-recv"]');
+    const p2pDl = await p2pDlP;
+    assert.strictEqual(p2pDl.suggestedFilename(), 'large-cctv-clip.bin');
+    const receivedBuf = fs.readFileSync(await p2pDl.path());
+    assert.strictEqual(receivedBuf.length, p2pPayload.length);
+    assert.strictEqual(Buffer.compare(receivedBuf, p2pPayload), 0);
+    await pageA.click('[data-sd="p2p-remove"]');
+    await pageB.waitForFunction(() => !document.querySelector('[data-sd-p2p]'), null, { timeout: 15000 });
+    assert.strictEqual(memBlobs.size, 0, 'P2P transfer must not touch cloud storage');
     assert.deepStrictEqual(errors, []);
   } finally {
     await ctxA.close();
